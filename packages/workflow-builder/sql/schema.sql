@@ -34,3 +34,7 @@ CREATE TABLE IF NOT EXISTS workflow_version (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE(workflow_api_name, version)
 );
+
+ALTER TABLE workflow_run ADD COLUMN IF NOT EXISTS context JSONB;
+ALTER TABLE workflow_run ADD COLUMN IF NOT EXISTS graph JSONB;
+ALTER TABLE workflow_run ADD COLUMN IF NOT EXISTS waiting_node TEXT;

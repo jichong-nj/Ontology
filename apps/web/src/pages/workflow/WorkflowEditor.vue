@@ -48,6 +48,7 @@ function labelFor(data: any): string {
   if (data.type === 'llm') return 'LLM';
   if (data.type === 'loop') return `循环 ${c.operation ?? ''}`;
   if (data.type === 'subgraph') return `子流程 ${c.workflowApiName ?? ''}`;
+  if (data.type === 'human') return `人工 ${c.title ?? ''}`;
   if (data.type === 'join') return '汇合';
   return data.type;
 }
@@ -69,10 +70,11 @@ function addNode(type: string) {
   const config: any = type === 'trigger' ? { kind: 'manual', objectType: objectTypes.value[0]?.apiName ?? '' }
     : type === 'action' ? { actionApiName: actions.value[0]?.apiName ?? '' }
     : type === 'function' ? { function: functions.value[0]?.apiName ?? '' }
-    : type === 'fork' ? { condition: { kind: 'property', objectType: objectTypes.value[0]?.apiName ?? '', property: '', operator: 'eq', value: '' } }
+    : type === 'fork' ? { scope: 'object', condition: { kind: 'property', objectType: objectTypes.value[0]?.apiName ?? '', property: '', operator: 'eq', value: '' } }
     : type === 'llm' ? { prompt: '请总结以下对象：{{items}}', systemPrompt: '你是业务分析助手，回答简洁。' }
     : type === 'loop' ? { source: 'items', limit: 100, operation: 'action', actionApiName: actions.value[0]?.apiName ?? '' }
     : type === 'subgraph' ? { workflowApiName: '' }
+    : type === 'human' ? { title: '人工确认', description: '' }
     : {};
   nodes.value.push({ id, position: { x: 80 + (count % 4) * 220, y: 80 + Math.floor(count / 4) * 140 }, label: '', data: { id, type, config } });
   syncLabel(nodes.value[nodes.value.length - 1]);
@@ -210,6 +212,21 @@ function openRunDetail(run: any) {
   applyRunHighlight(run);
 }
 
+async function resumeHuman(run: any) {
+  const { value } = await ElMessageBox.prompt('填写人工任务结果（JSON 或文本）', '完成人工节点', {
+    inputValue: '{}', confirmButtonText: '完成',
+  });
+  let payload: any = {};
+  try { payload = JSON.parse(value); } catch { payload = { text: value }; }
+  try {
+    const r = await wfApi.resume(run.id, payload);
+    runDetail.value = r.run;
+    applyRunHighlight(r.run);
+    await openRuns();
+    ElMessage[r.run?.status === 'succeeded' ? 'success' : 'warning'](r.run?.status === 'succeeded' ? '流程已完成' : '已进入下一节点');
+  } catch (e: any) { ElMessage.error(e.message || '恢复失败'); }
+}
+
 async function rerun(run: any) {
   try {
     const r = await wfApi.run(apiName.value, run?.triggerContext ?? {});
@@ -278,6 +295,7 @@ onMounted(load);
         <el-button size="small" @click="addNode('llm')">AI LLM</el-button>
         <el-button size="small" @click="addNode('loop')">循环 Loop</el-button>
         <el-button size="small" @click="addNode('subgraph')">子流程 Subgraph</el-button>
+        <el-button size="small" @click="addNode('human')">人工 Human</el-button>
         <div class="hint">拖拽节点；从节点边缘拖到另一个节点连线。</div>
       </aside>
 
@@ -372,6 +390,15 @@ onMounted(load);
             </el-form>
           </template>
 
+          <template v-else-if="selected.data.type === 'human'">
+            <el-form label-width="90px" size="small">
+              <el-form-item label="任务标题"><el-input v-model="selected.data.config.title" /></el-form-item>
+              <el-form-item label="说明"><el-input v-model="selected.data.config.description" type="textarea" :rows="3" /></el-form-item>
+              <el-form-item label="负责人"><el-input v-model="selected.data.config.assigneeRole" placeholder="可选" /></el-form-item>
+            </el-form>
+            <div class="hint">运行到这里会暂停，等待外部完成并调用 resume。</div>
+          </template>
+
           <template v-else-if="selected.data.type === 'subgraph'">
             <el-form label-width="90px" size="small">
               <el-form-item label="子流程">
@@ -435,6 +462,14 @@ onMounted(load);
           </template>
 
           <template v-else-if="selected.data.type === 'fork'">
+            <el-form label-width="80px" size="small">
+              <el-form-item label="求值范围">
+                <el-select v-model="selected.data.config.scope" style="width: 100%">
+                  <el-option label="当前对象（推荐）" value="object" />
+                  <el-option label="整个对象类型" value="type" />
+                </el-select>
+              </el-form-item>
+            </el-form>
             <div class="muted" style="margin-bottom: 8px">条件成立走 true 分支，否则走 false 分支。</div>
             <RuleExpressionBuilder v-model="selected.data.config.condition" :object-types="objectTypes" />
           </template>
@@ -495,14 +530,15 @@ onMounted(load);
       <template v-if="runDetail">
         <div class="run-meta">
           <span class="mono">{{ runDetail.id }}</span>
-          <el-tag size="small" :type="runDetail.status === 'succeeded' ? 'success' : 'danger'">{{ runDetail.status }}</el-tag>
+          <el-tag size="small" :type="runDetail.status === 'succeeded' ? 'success' : runDetail.status === 'waiting' ? 'warning' : 'danger'">{{ runDetail.status }}</el-tag>
           <span class="muted">{{ runDetail.durationMs }}ms</span>
+          <el-button v-if="runDetail.status === 'waiting'" size="small" type="warning" @click="resumeHuman(runDetail)">完成人工节点</el-button>
         </div>
         <el-table :data="runDetail.nodeRuns ?? []" size="small" border max-height="220">
           <el-table-column prop="nodeId" label="节点" width="110" />
           <el-table-column prop="type" label="类型" width="90" />
           <el-table-column label="状态" width="100">
-            <template #default="{ row }"><el-tag size="small" :type="row.status === 'succeeded' ? 'success' : row.status === 'failed' ? 'danger' : 'info'">{{ row.status }}</el-tag></template>
+            <template #default="{ row }"><el-tag size="small" :type="row.status === 'succeeded' ? 'success' : row.status === 'failed' ? 'danger' : row.status === 'waiting' ? 'warning' : 'info'">{{ row.status }}</el-tag></template>
           </el-table-column>
           <el-table-column prop="durationMs" label="耗时(ms)" width="90" />
           <el-table-column prop="error" label="错误" min-width="180" show-overflow-tooltip />

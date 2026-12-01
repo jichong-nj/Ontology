@@ -27,6 +27,9 @@ function rowToRun(r: any): WorkflowRun {
     startedAt: r.started_at,
     finishedAt: r.finished_at ?? undefined,
     durationMs: r.duration_ms ?? undefined,
+    context: r.context ?? undefined,
+    graph: r.graph ?? undefined,
+    waitingNode: r.waiting_node ?? undefined,
   };
 }
 
@@ -131,17 +134,20 @@ export class WorkflowRepository {
 
   async createRun(run: WorkflowRun): Promise<void> {
     await this.pool.query(
-      `INSERT INTO workflow_run (id, workflow_api_name, workflow_version, status, trigger_context, node_runs, error, started_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      `INSERT INTO workflow_run (id, workflow_api_name, workflow_version, status, trigger_context, node_runs, error, started_at, context, graph, waiting_node)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [run.id, run.workflowApiName, run.workflowVersion, run.status,
-       JSON.stringify(run.triggerContext ?? {}), JSON.stringify(run.nodeRuns ?? []), run.error ?? null, run.startedAt],
+       JSON.stringify(run.triggerContext ?? {}), JSON.stringify(run.nodeRuns ?? []), run.error ?? null, run.startedAt,
+       run.context ? JSON.stringify(run.context) : null, run.graph ? JSON.stringify(run.graph) : null, run.waitingNode ?? null],
     );
   }
 
   async finishRun(id: string, run: WorkflowRun): Promise<void> {
     await this.pool.query(
-      `UPDATE workflow_run SET status=$2, node_runs=$3, error=$4, finished_at=$5, duration_ms=$6 WHERE id=$1`,
-      [id, run.status, JSON.stringify(run.nodeRuns ?? []), run.error ?? null, run.finishedAt ?? null, run.durationMs ?? null],
+      `UPDATE workflow_run SET status=$2, node_runs=$3, error=$4, finished_at=$5, duration_ms=$6,
+         context=$7, graph=$8, waiting_node=$9 WHERE id=$1`,
+      [id, run.status, JSON.stringify(run.nodeRuns ?? []), run.error ?? null, run.finishedAt ?? null, run.durationMs ?? null,
+       run.context ? JSON.stringify(run.context) : null, run.graph ? JSON.stringify(run.graph) : null, run.waitingNode ?? null],
     );
   }
 

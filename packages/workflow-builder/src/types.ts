@@ -1,7 +1,8 @@
 import type { RuleCondition } from '@ontology/ontology-core';
 
-export type WorkflowNodeType = 'trigger' | 'action' | 'function' | 'fork' | 'join' | 'llm' | 'loop' | 'subgraph';
+export type WorkflowNodeType = 'trigger' | 'action' | 'function' | 'fork' | 'join' | 'llm' | 'loop' | 'subgraph' | 'human';
 export type WorkflowStatus = 'draft' | 'active';
+export type WorkflowRunStatus = 'running' | 'waiting' | 'succeeded' | 'failed';
 
 export interface WorkflowNode {
   id: string;
@@ -47,7 +48,7 @@ export interface WorkflowVersion {
 export interface WorkflowNodeRun {
   nodeId: string;
   type: WorkflowNodeType;
-  status: 'succeeded' | 'failed' | 'skipped';
+  status: 'succeeded' | 'failed' | 'skipped' | 'waiting';
   startedAt: string;
   durationMs: number;
   output?: unknown;
@@ -58,13 +59,22 @@ export interface WorkflowRun {
   id: string;
   workflowApiName: string;
   workflowVersion: number;
-  status: 'running' | 'succeeded' | 'failed';
+  status: WorkflowRunStatus;
   triggerContext: Record<string, unknown>;
   nodeRuns: WorkflowNodeRun[];
   error?: string;
   startedAt: string;
   finishedAt?: string;
   durationMs?: number;
+  context?: Record<string, unknown>;
+  graph?: WorkflowGraph;
+  waitingNode?: string;
+}
+
+export interface HumanNodeConfig {
+  title: string;
+  description?: string;
+  assigneeRole?: string;
 }
 
 export interface WorkflowTriggerContext {

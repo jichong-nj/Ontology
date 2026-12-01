@@ -2929,6 +2929,15 @@ app.get('/api/workflows/:apiName/runs', async (req, res) => {
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
+app.post('/api/workflow-runs/:id/resume', async (req, res) => {
+  try {
+    const sb = await getSandbox();
+    const engine = new WorkflowEngine(repo, workflowRepo, sb);
+    const run = await engine.resume(req.params.id, req.body ?? {});
+    res.json({ ok: run.status === 'succeeded', run });
+  } catch (e: any) { res.status(400).json({ error: e.message }); }
+});
+
 app.get('/api/workflow-runs/:id', async (req, res) => {
   const run = await workflowRepo.getRun(req.params.id);
   if (!run) return res.status(404).json({ error: 'not found' });

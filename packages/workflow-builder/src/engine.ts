@@ -8,6 +8,10 @@ import type {
 } from './types';
 import { WorkflowRepository } from './repository';
 
+class WorkflowWait extends Error {
+  constructor(public readonly nodeId: string) { super(`等待人工节点: ${nodeId}`); }
+}
+
 interface RunContext {
   trigger: Record<string, unknown>;
   items: Array<Record<string, unknown>>;
@@ -89,9 +93,10 @@ export class WorkflowEngine {
     };
     await this.workflows.createRun(run);
     const started = Date.now();
+    let ctx: RunContext | undefined;
     try {
       const items = await this.resolveItems(input);
-      const ctx: RunContext = { trigger: { ...input, items }, items, vars: (input.vars as Record<string, unknown>) ?? {}, outputs: {} };
+      ctx = { trigger: { ...input, items }, items, vars: (input.vars as Record<string, unknown>) ?? {}, outputs: {} };
       const trigger = workflow.graph.nodes.find((n) => n.type === 'trigger')!;
       const result = await this.executePath(workflow.graph, trigger.id, ctx, run.nodeRuns, workflow, stack);
       run.nodeRuns = result.ctx ? run.nodeRuns : run.nodeRuns;
@@ -101,6 +106,67 @@ export class WorkflowEngine {
       await this.workflows.finishRun(runId, run);
       return run;
     } catch (e: any) {
+      if (e instanceof WorkflowWait) {
+        run.status = 'waiting';
+        run.waitingNode = e.nodeId;
+        run.context = ctx as unknown as Record<string, unknown>;
+        run.graph = workflow.graph;
+        run.error = undefined;
+        run.finishedAt = undefined;
+        run.durationMs = Date.now() - started;
+        await this.workflows.finishRun(runId, run);
+        return run;
+      }
+      run.status = 'failed';
+      run.error = e?.message ?? String(e);
+      run.finishedAt = new Date().toISOString();
+      run.durationMs = Date.now() - started;
+      await this.workflows.finishRun(runId, run);
+      return run;
+    }
+  }
+
+  async resume(runId: string, payload: Record<string, unknown> = {}): Promise<WorkflowRun> {
+    const run = await this.workflows.getRun(runId);
+    if (!run) throw new Error('run 不存在');
+    if (run.status !== 'waiting' || !run.waitingNode) throw new Error('run 不在等待状态');
+    const graph = run.graph;
+    if (!graph) throw new Error('run 缺少 graph 快照');
+    const ctx = run.context as unknown as RunContext;
+    const node = graph.nodes.find((n) => n.id === run.waitingNode);
+    if (!node) throw new Error('人工节点不存在');
+    const humanRun = run.nodeRuns.find((n) => n.nodeId === run.waitingNode);
+    if (humanRun) {
+      humanRun.status = 'succeeded';
+      humanRun.output = payload;
+      humanRun.durationMs = Date.now() - new Date(humanRun.startedAt).getTime();
+    }
+    const workflow: WorkflowDefinition = {
+      apiName: run.workflowApiName, displayName: run.workflowApiName,
+      status: 'active', graph, version: run.workflowVersion,
+    };
+    run.status = 'running';
+    run.waitingNode = undefined;
+    run.finishedAt = undefined;
+    const started = Date.now();
+    try {
+      const next = graph.edges.find((e) => e.source === node.id)?.target;
+      if (next) await this.executePath(graph, next, ctx, run.nodeRuns, workflow, []);
+      run.status = 'succeeded';
+      run.finishedAt = new Date().toISOString();
+      run.durationMs = Date.now() - started;
+      await this.workflows.finishRun(runId, run);
+      return run;
+    } catch (e: any) {
+      if (e instanceof WorkflowWait) {
+        run.status = 'waiting';
+        run.waitingNode = e.nodeId;
+        run.context = ctx as unknown as Record<string, unknown>;
+        run.graph = graph;
+        run.durationMs = Date.now() - started;
+        await this.workflows.finishRun(runId, run);
+        return run;
+      }
       run.status = 'failed';
       run.error = e?.message ?? String(e);
       run.finishedAt = new Date().toISOString();
@@ -194,8 +260,47 @@ export class WorkflowEngine {
     return value;
   }
 
+  private compare(op: string, left: any, right: any): boolean {
+    switch (op) {
+      case 'eq': return String(left ?? '') === String(right ?? '');
+      case 'neq': return String(left ?? '') !== String(right ?? '');
+      case 'gt': return Number(left) > Number(right);
+      case 'gte': return Number(left) >= Number(right);
+      case 'lt': return Number(left) < Number(right);
+      case 'lte': return Number(left) <= Number(right);
+      case 'contains': return String(left ?? '').includes(String(right ?? ''));
+      default: return false;
+    }
+  }
+
+  private async matchCondition(cond: any, item: Record<string, unknown>, ctx: RunContext): Promise<boolean> {
+    if (!cond) return false;
+    if (cond.kind === 'all') {
+      for (const sub of cond.conditions ?? []) if (!(await this.matchCondition(sub, item, ctx))) return false;
+      return true;
+    }
+    if (cond.kind === 'any') {
+      for (const sub of cond.conditions ?? []) if (await this.matchCondition(sub, item, ctx)) return true;
+      return false;
+    }
+    if (cond.kind === 'property') return this.compare(cond.operator, item[cond.property], cond.value);
+    if (cond.kind === 'function') {
+      const out: any = await this.sandbox.execute(cond.function, {
+        ...(cond.params ?? {}), workflow: ctx.trigger, items: [item], flagged: [item],
+      });
+      return out?.matched ?? (Array.isArray(out?.flagged) ? out.flagged.length > 0 : Boolean(out));
+    }
+    return false;
+  }
+
   private async chooseBranch(node: WorkflowNode, ctx: RunContext): Promise<'true' | 'false'> {
     const config = node.config as any;
+    if (config.condition && config.scope === 'object') {
+      for (const item of ctx.items) {
+        if (await this.matchCondition(config.condition, item, ctx)) return 'true';
+      }
+      return 'false';
+    }
     if (config.condition) {
       const result = await evaluateRuleCondition(
         this.repo,
@@ -262,6 +367,8 @@ export class WorkflowEngine {
         } as WorkflowTriggerContext, [...stack, workflow.apiName]);
         if (childRun.status !== 'succeeded') throw new Error(`子流程失败: ${childRun.error ?? childRun.id}`);
         output = { runId: childRun.id, workflow: api, nodeRuns: childRun.nodeRuns };
+      } else if (node.type === 'human') {
+        throw new WorkflowWait(node.id);
       } else if (node.type === 'loop') {
         const cfg = node.config as any;
         let items = cfg.source === 'query'
@@ -309,6 +416,13 @@ export class WorkflowEngine {
       ctx.outputs[node.id] = output;
       record.output = output;
     } catch (e: any) {
+      if (e instanceof WorkflowWait) {
+        record.status = 'waiting';
+        record.output = { title: (node.config as any)?.title ?? '人工任务' };
+        record.durationMs = Date.now() - t0;
+        runs.push(record);
+        throw e;
+      }
       record.status = 'failed';
       record.error = e?.message ?? String(e);
       record.durationMs = Date.now() - t0;

@@ -28,7 +28,7 @@ return async (args, ctx) => {
       body: '来源：' + String(f.websiteName ?? '') + ' / ' + String(f.websiteUrl ?? ''),
       level: 'warning', source: 'emergencyResponseCreateRule',
     });
-    created.push({ id, eventRid });
+    created.push({ rid: 'EmergencyResponse:' + id, id, eventRid, title, sourceEventId: eventId, sourceEventRid: eventRid, status: 'in_progress', level: String(f.classificationLevel ?? '') });
   }
   return { created };
 };`;
@@ -97,6 +97,41 @@ return async (args, ctx) => {
   return { created };
 };`;
 
+
+export const CREATE_CASE_VERIFICATION_TASKS_BODY = `
+return async (args, ctx) => {
+  const { repo } = ctx;
+  const cases = Array.isArray(args.flagged) ? args.flagged : [];
+  const refs = await ctx.objects('CaseEntityRef');
+  const tasks = await ctx.objects('VerificationTask');
+  const created = [];
+  for (const c of cases) {
+    const caseRid = String(c.rid ?? c.objectRid ?? '');
+    if (!caseRid) continue;
+    const orgRefs = refs.filter((r) => String(r.properties.caseRid ?? '') === caseRid && String(r.properties.entityType ?? '') === 'Organization');
+    for (const r of orgRefs) {
+      const orgRid = String(r.properties.entityRid ?? '');
+      if (!orgRid) continue;
+      if (tasks.some((t) => String(t.properties.caseRid ?? '') === caseRid && String(t.properties.orgRid ?? '') === orgRid)) continue;
+      const id = 'VT-' + Date.now() + '-' + created.length;
+      const now = new Date().toISOString();
+      await repo.writeObjectPatch('VerificationTask', id, {
+        id, caseRid, orgRid, documentRids: [], status: 'pending',
+        reason: '案件确认后自动发起核查', source: 'workflow', createdAt: now,
+      }, 'action:createCaseVerificationTasks');
+      await repo.createLinkInstance('VerificationTaskCase', 'VerificationTask:' + id, caseRid);
+      await repo.createLinkInstance('VerificationTaskOrg', 'VerificationTask:' + id, orgRid);
+      await repo.createNotification({
+        title: '新的核查任务：' + orgRid,
+        body: '案件确认后，已自动生成核查任务',
+        level: 'info', source: 'emergencyFullFlow',
+      });
+      created.push({ id, caseRid, orgRid });
+    }
+  }
+  return { created };
+};`;
+
 export const functions: OntologyFunction[] = [
   {
     apiName: 'createEmergencyResponse',
@@ -140,6 +175,20 @@ export const functions: OntologyFunction[] = [
     description: '新单位进入案件数据池后，创建该单位的核查任务并推送模拟单位端。',
     body: CREATE_VERIFICATION_TASK_BODY,
     version: 1,
+  },
+  {
+    apiName: 'createCaseVerificationTasks',
+    displayName: '案件确认后创建核查任务',
+    language: 'typescript',
+    entry: 'createCaseVerificationTasks',
+    inputs: [
+      { name: 'rule', type: 'string', required: false },
+      { name: 'flagged', type: 'object', required: true },
+    ],
+    outputs: ['object'],
+    description: '案件确认/扩图后，为该案件下所有单位创建核查任务。',
+    body: CREATE_CASE_VERIFICATION_TASKS_BODY,
+    version: 1,
   }];
 
 export const actions: ActionType[] = [
@@ -169,6 +218,15 @@ export const actions: ActionType[] = [
     validationRules: [],
     effect: { kind: 'function', ref: 'createVerificationTask' },
     version: 1,
+  },
+  {
+    apiName: 'createCaseVerificationTasks',
+    displayName: '案件确认后创建核查任务',
+    kind: 'standard',
+    parameters: [],
+    validationRules: [],
+    effect: { kind: 'function', ref: 'createCaseVerificationTasks' },
+    version: 1,
   }];
 
 export const rules: AutomationRule[] = [
@@ -176,7 +234,7 @@ export const rules: AutomationRule[] = [
     apiName: 'emergencyResponseCreateRule',
     displayName: '境外涉密舆情自动建案',
     description: '境外网站 + 机密/绝密 → 创建应急响应',
-    enabled: true,
+    enabled: false,
     trigger: { kind: 'event', on: 'object_write', objectType: 'PublicOpinionEvent', debounceMs: 1000, batchMode: 'per_rid', changeTypes: ['created', 'updated'], scope: 'object' },
     condition: {
       kind: 'all',
@@ -200,7 +258,7 @@ export const rules: AutomationRule[] = [
     apiName: 'emergencyInitialAssociationRule',
     displayName: '应急响应初始关联',
     description: '案件创建后匹配文档，生成待确认候选',
-    enabled: true,
+    enabled: false,
     trigger: { kind: 'event', on: 'object_write', objectType: 'EmergencyResponse', debounceMs: 1000, batchMode: 'per_rid', changeTypes: ['created', 'updated'], scope: 'object' },
     condition: {
       kind: 'property', objectType: 'EmergencyResponse', property: 'status', operator: 'eq', value: 'in_progress',
@@ -214,7 +272,7 @@ export const rules: AutomationRule[] = [
     apiName: 'emergencyVerificationTaskRule',
     displayName: '新单位自动建核查任务',
     description: 'CaseEntityRef 中新增 Organization 时，一单位一核查任务',
-    enabled: true,
+    enabled: false,
     trigger: { kind: 'event', on: 'object_write', objectType: 'CaseEntityRef', debounceMs: 1000, batchMode: 'per_rid', changeTypes: ['created', 'updated'], scope: 'object' },
     condition: {
       kind: 'all',
