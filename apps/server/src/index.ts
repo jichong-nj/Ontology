@@ -2065,6 +2065,18 @@ const agentRuntime: AgentRuntime = {
     await repo.deleteValueType(apiName);
     return { ok: true, deleted: apiName };
   },
+  deleteSharedProperty: async (apiName: string) => {
+    const sp = await repo.getSharedProperty(apiName);
+    if (!sp) throw new Error(`共享属性不存在: ${apiName}`);
+    await repo.deleteSharedProperty(apiName);
+    return { ok: true, deleted: apiName };
+  },
+  deleteWorkflow: async (apiName: string) => {
+    const wf = await workflowRepoForRuntime.get(apiName);
+    if (!wf) throw new Error(`工作流不存在: ${apiName}`);
+    await workflowRepoForRuntime.delete(apiName);
+    return { ok: true, deleted: apiName };
+  },
 };
 
 // ---------- 受限 NL2SQL 执行 ----------
