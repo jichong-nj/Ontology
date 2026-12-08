@@ -229,6 +229,7 @@ const TOOL_OPTIONS = [
   { value: 'modeling', label: '数据源建模' },
   { value: 'delete', label: '删除操作' },
   { value: 'shared_properties', label: '共享属性' },
+  { value: 'workflows', label: '工作流' },
 ];
 const quickPrompts = [
   '现在哪些员工离职风险较高？', '列出所有对象类型', '统计各部门人数', '运行一次全部规则', '查看当前告警',

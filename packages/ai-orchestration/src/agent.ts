@@ -72,6 +72,8 @@ export interface AgentRuntime {
   deleteWorkflow(apiName: string): Promise<unknown>;
   // 共享属性管理
   listSharedProperties(): Promise<unknown>;
+  // 工作流管理
+  listWorkflows(): Promise<unknown>;
   listValueTypes(): Promise<unknown>;
   // 自动化：创建动作（effect 指向已注册函数）与规则（触发 + 条件函数 + 动作）
   createAction(def: {
@@ -121,6 +123,8 @@ const TOOL_GROUPS: Record<string, string[]> = {
   delete: ['delete_object_type', 'delete_link_type', 'delete_action', 'delete_rule', 'delete_value_type', 'delete_shared_property', 'delete_workflow'],
   // 共享属性管理：列出共享属性
   shared_properties: ['list_shared_properties'],
+  // 工作流管理：列出工作流
+  workflows: ['list_workflows'],
 };
 
 function allToolSpecs(): ToolSpec[] {
@@ -828,6 +832,16 @@ function allToolSpecs(): ToolSpec[] {
         parameters: { type: 'object', properties: {} },
       },
     },
+    {
+      type: 'function',
+      function: {
+        name: 'list_workflows',
+        description:
+          '列出所有工作流（Workflows）。返回工作流的 apiName、显示名、状态、触发器类型等信息。' +
+          '用于在删除工作流前查看现有清单。',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
   ];
 }
 
@@ -938,6 +952,8 @@ function buildToolMap(rt: AgentRuntime, cfg: AIPAgentConfig) {
     delete_workflow: async (a: any) => rt.deleteWorkflow(a.apiName),
     // 共享属性管理
     list_shared_properties: async () => rt.listSharedProperties(),
+    // 工作流管理
+    list_workflows: async () => rt.listWorkflows(),
   } as Record<string, (args: any) => Promise<unknown>>;
 }
 
