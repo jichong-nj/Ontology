@@ -1805,6 +1805,7 @@ const agentRuntime: AgentRuntime = {
         kind: c.kind,
         dbType: (meta.dbType as string) ?? 'postgres',
         database: (meta.database as string) ?? undefined,
+        schema: (meta.schema as string) ?? 'public',
       };
     });
   },
