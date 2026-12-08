@@ -941,8 +941,10 @@ async function syncObjectInstances(
   const probe = await store.probeSourceTables(conn, schema);
   if (!probe.reachable) throw new Error(`数据源不可达: ${probe.error ?? '未知错误'}`);
   const tbl = probe.tables.find((t) => t.table === ot.sourceTable);
-  const pkCol = tbl?.columns.find((c) => c.isPrimaryKey)?.name ?? 'id';
-  const pkProp = ot.properties.find((p) => p.sourceMapping === pkCol);
+  const pkCol = tbl?.columns.find((c) => c.isPrimaryKey)?.name
+    ?? ot.properties.find((p) => p.required)?.sourceMapping?.column
+    ?? 'id';
+  const pkProp = ot.properties.find((p) => (p.sourceMapping as any)?.column === pkCol);
   if (!pkProp) {
     throw new Error(`源表 ${ot.sourceTable} 的主键列 ${pkCol} 未映射到任何属性，无法确定实例 rid`);
   }
@@ -963,7 +965,8 @@ async function syncObjectInstances(
     }
     const patch: Record<string, unknown> = {};
     for (const p of mapped) {
-      patch[p.apiName] = coerceValue(row[p.sourceMapping as string], p.type);
+      const srcCol = (p.sourceMapping as any)?.column;
+      patch[p.apiName] = coerceValue(row[srcCol], p.type);
     }
     // 默认值填充（仅当属性缺失/为空时）
     for (const p of ot.properties) {
