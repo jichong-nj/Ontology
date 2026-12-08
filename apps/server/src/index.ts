@@ -2059,6 +2059,12 @@ const agentRuntime: AgentRuntime = {
     void startRuleSchedulerIfNeeded();
     return { ok: true, deleted: apiName };
   },
+  deleteValueType: async (apiName: string) => {
+    const vt = await repo.getValueType(apiName);
+    if (!vt) throw new Error(`值类型不存在: ${apiName}`);
+    await repo.deleteValueType(apiName);
+    return { ok: true, deleted: apiName };
+  },
 };
 
 // ---------- 受限 NL2SQL 执行 ----------
