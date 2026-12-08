@@ -225,6 +225,9 @@ const TOOL_OPTIONS = [
   { value: 'rules', label: '规则' },
   { value: 'explore', label: '探索' },
   { value: 'alerts', label: '告警' },
+  { value: 'sql', label: '受限 SQL' },
+  { value: 'modeling', label: '数据源建模' },
+  { value: 'delete', label: '删除操作' },
 ];
 const quickPrompts = [
   '现在哪些员工离职风险较高？', '列出所有对象类型', '统计各部门人数', '运行一次全部规则', '查看当前告警',

@@ -2031,6 +2031,34 @@ const agentRuntime: AgentRuntime = {
       note: '只读探测结果：未创建/未修改任何对象类型',
     };
   },
+  // 删除操作：对象类型、关系类型、动作、规则
+  deleteObjectType: async (apiName: string) => {
+    const ot = await repo.getObjectType(apiName);
+    if (!ot) throw new Error(`对象类型不存在: ${apiName}`);
+    // 清理底层 object_mapping 记录，再删对象类型
+    await store.deleteObjectMappingsByType(apiName);
+    await repo.deleteObjectType(apiName);
+    return { ok: true, deleted: apiName };
+  },
+  deleteLinkType: async (apiName: string) => {
+    const lt = await repo.getLinkType(apiName);
+    if (!lt) throw new Error(`关系类型不存在: ${apiName}`);
+    await repo.deleteLinkType(apiName);
+    return { ok: true, deleted: apiName };
+  },
+  deleteAction: async (apiName: string) => {
+    const action = await repo.getAction(apiName);
+    if (!action) throw new Error(`动作不存在: ${apiName}`);
+    await repo.deleteAction(apiName);
+    return { ok: true, deleted: apiName };
+  },
+  deleteRule: async (apiName: string) => {
+    const rule = await repo.getRule(apiName);
+    if (!rule) throw new Error(`规则不存在: ${apiName}`);
+    await repo.deleteRule(apiName);
+    void startRuleSchedulerIfNeeded();
+    return { ok: true, deleted: apiName };
+  },
 };
 
 // ---------- 受限 NL2SQL 执行 ----------
@@ -2621,7 +2649,7 @@ app.get('/api/health', (_req, res) => res.json({ ok: true }));
 // ---------- MCP 端点：把内置智能体的工具集暴露给外部客户端 ----------
 // 说明：工具集与内置智能体一致（默认全部工具组），通过 MCP Streamable HTTP 调用。
 // 安全：如设置 MCP_TOKEN，则要求 Authorization: Bearer <token>；默认仅监听本机。
-const MCP_TOOL_GROUPS = (process.env.MCP_TOOL_GROUPS || 'functions,actions,rules,explore,alerts,modeling')
+const MCP_TOOL_GROUPS = (process.env.MCP_TOOL_GROUPS || 'functions,actions,rules,explore,alerts,modeling,delete')
   .split(',').map((x) => x.trim()).filter(Boolean);
 const mcpAgentCfg = {
   id: 'mcp', name: 'MCP', providerId: '', modelId: '', systemPrompt: '',
