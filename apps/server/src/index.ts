@@ -2077,6 +2077,7 @@ const agentRuntime: AgentRuntime = {
     await workflowRepoForRuntime.delete(apiName);
     return { ok: true, deleted: apiName };
   },
+  listSharedProperties: async () => repo.listSharedProperties(),
 };
 
 // ---------- 受限 NL2SQL 执行 ----------
@@ -2667,7 +2668,7 @@ app.get('/api/health', (_req, res) => res.json({ ok: true }));
 // ---------- MCP 端点：把内置智能体的工具集暴露给外部客户端 ----------
 // 说明：工具集与内置智能体一致（默认全部工具组），通过 MCP Streamable HTTP 调用。
 // 安全：如设置 MCP_TOKEN，则要求 Authorization: Bearer <token>；默认仅监听本机。
-const MCP_TOOL_GROUPS = (process.env.MCP_TOOL_GROUPS || 'functions,actions,rules,explore,alerts,modeling,delete')
+const MCP_TOOL_GROUPS = (process.env.MCP_TOOL_GROUPS || 'functions,actions,rules,explore,alerts,modeling,delete,shared_properties')
   .split(',').map((x) => x.trim()).filter(Boolean);
 const mcpAgentCfg = {
   id: 'mcp', name: 'MCP', providerId: '', modelId: '', systemPrompt: '',

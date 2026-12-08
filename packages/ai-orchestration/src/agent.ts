@@ -70,6 +70,8 @@ export interface AgentRuntime {
   deleteSharedProperty(apiName: string): Promise<unknown>;
   // 删除工作流
   deleteWorkflow(apiName: string): Promise<unknown>;
+  // 共享属性管理
+  listSharedProperties(): Promise<unknown>;
   listValueTypes(): Promise<unknown>;
   // 自动化：创建动作（effect 指向已注册函数）与规则（触发 + 条件函数 + 动作）
   createAction(def: {
@@ -117,6 +119,8 @@ const TOOL_GROUPS: Record<string, string[]> = {
   modeling: ['list_source_connections', 'list_source_tables', 'inspect_source_table', 'list_link_types', 'inspect_object_type', 'list_functions', 'create_function', 'delete_function', 'add_object_type_property', 'compute_derived', 'invoke_function', 'create_action', 'create_rule', 'delete_instance', 'list_value_types'],
   // 删除操作：删除对象类型/关系类型/动作/规则/值类型/共享属性/工作流
   delete: ['delete_object_type', 'delete_link_type', 'delete_action', 'delete_rule', 'delete_value_type', 'delete_shared_property', 'delete_workflow'],
+  // 共享属性管理：列出共享属性
+  shared_properties: ['list_shared_properties'],
 };
 
 function allToolSpecs(): ToolSpec[] {
@@ -814,6 +818,16 @@ function allToolSpecs(): ToolSpec[] {
         },
       },
     },
+    {
+      type: 'function',
+      function: {
+        name: 'list_shared_properties',
+        description:
+          '列出所有共享属性（Shared Properties）。返回共享属性的 apiName、显示名、基础类型、描述等信息。' +
+          '用于在删除共享属性前查看现有清单。',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
   ];
 }
 
@@ -922,6 +936,8 @@ function buildToolMap(rt: AgentRuntime, cfg: AIPAgentConfig) {
     delete_value_type: async (a: any) => rt.deleteValueType(a.apiName),
     delete_shared_property: async (a: any) => rt.deleteSharedProperty(a.apiName),
     delete_workflow: async (a: any) => rt.deleteWorkflow(a.apiName),
+    // 共享属性管理
+    list_shared_properties: async () => rt.listSharedProperties(),
   } as Record<string, (args: any) => Promise<unknown>>;
 }
 
