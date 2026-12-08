@@ -15,7 +15,8 @@
     "qa:automation:ui": "node scripts/qa-automation-ui.mjs",
     "qa:automation:all": "npm run qa:automation && npm run qa:automation:ui",
     "seed:emergency": "tsx scripts/seed-emergency.ts",
-    "seed:emergency-workflow": "tsx scripts/seed-emergency-workflow.ts"
+    "seed:emergency-workflow": "tsx scripts/seed-emergency-workflow.ts",
+    "sync:all": "tsx scripts/sync-all-types.ts"
   },
   "devDependencies": {
     "@types/node": "^22.5.4",
