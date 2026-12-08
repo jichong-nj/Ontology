@@ -1820,6 +1820,85 @@ const agentRuntime: AgentRuntime = {
       properties: ot.properties.map((p: any) => ({ ...p, derivationSummary: summarizePropertyDerivation(p) })),
     };
   },
+  // 对象类型建模：创建对象类型（含属性与数据源映射）
+  createObjectType: async (def: {
+    apiName: string; displayName: string; description?: string;
+    properties?: Array<Record<string, unknown>>;
+    sourceConnectionId?: string; sourceTable?: string;
+    titleProperty?: string;
+  }) => {
+    if (!def?.apiName || !/^[A-Za-z][A-Za-z0-9_]*$/.test(def.apiName)) {
+      throw new Error('apiName 必填，且只能以字母开头、仅含字母数字下划线');
+    }
+    if (await repo.getObjectType(def.apiName)) {
+      throw new Error(`对象类型已存在：${def.apiName}`);
+    }
+    const props = (def.properties ?? []).map((p) => ({
+      apiName: p.apiName,
+      displayName: p.displayName ?? p.apiName,
+      type: p.type ?? 'string',
+      required: !!p.required,
+      description: p.description ?? '',
+      sourceMapping: p.sourceMapping,
+      derivation: p.derivation,
+      allowedValues: p.allowedValues,
+      valueType: p.valueType,
+      unit: p.unit,
+      format: p.format,
+      defaultValue: p.defaultValue,
+      derived: p.derived,
+      reducerFn: p.reducerFn,
+      sharedRef: p.sharedRef,
+      overridden: p.overridden,
+    }));
+    await repo.createObjectType({
+      apiName: def.apiName,
+      displayName: def.displayName,
+      description: def.description ?? '',
+      properties: props,
+      sourceConnectionId: def.sourceConnectionId,
+      sourceTable: def.sourceTable,
+      titleProperty: def.titleProperty,
+    } as any);
+    return { ok: true, apiName: def.apiName, propertyCount: props.length };
+  },
+  // 关系类型建模：创建关系类型
+  createLinkType: async (def: {
+    apiName: string; displayName: string; description?: string;
+    sourceType: string; targetType: string;
+    cardinality?: 'one_to_one' | 'one_to_many' | 'many_to_one' | 'many_to_many';
+    joinType?: 'foreign_key' | 'junction_table';
+    sourceColumn?: string; targetColumn?: string;
+    junctionTable?: string; junctionSourceColumn?: string; junctionTargetColumn?: string;
+  }) => {
+    if (!def?.apiName || !/^[A-Za-z][A-Za-z0-9_]*$/.test(def.apiName)) {
+      throw new Error('apiName 必填，且只能以字母开头、仅含字母数字下划线');
+    }
+    if (await repo.getLinkType(def.apiName)) {
+      throw new Error(`关系类型已存在：${def.apiName}`);
+    }
+    if (!(await repo.getObjectType(def.sourceType))) {
+      throw new Error(`源对象类型不存在：${def.sourceType}`);
+    }
+    if (!(await repo.getObjectType(def.targetType))) {
+      throw new Error(`目标对象类型不存在：${def.targetType}`);
+    }
+    await repo.createLinkType({
+      apiName: def.apiName,
+      displayName: def.displayName,
+      description: def.description ?? '',
+      sourceType: def.sourceType,
+      targetType: def.targetType,
+      cardinality: def.cardinality ?? 'one_to_many',
+      joinType: def.joinType ?? 'foreign_key',
+      sourceColumn: def.sourceColumn,
+      targetColumn: def.targetColumn,
+      junctionTable: def.junctionTable,
+      junctionSourceColumn: def.junctionSourceColumn,
+      junctionTargetColumn: def.junctionTargetColumn,
+    } as any);
+    return { ok: true, apiName: def.apiName };
+  },
   // 派生/函数建模：注册函数（存在则更新 body）
   createFunction: async (def: {
     apiName: string; displayName: string; description?: string; body: string;

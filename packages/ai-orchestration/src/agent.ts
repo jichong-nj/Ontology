@@ -45,6 +45,22 @@ export interface AgentRuntime {
   // 关系建模：关系类型列表 / 单个对象类型完整定义（含属性映射）
   listLinkTypes(opts?: { keyword?: string; limit?: number; offset?: number }): Promise<unknown>;
   getObjectType(apiName: string): Promise<unknown>;
+  // 对象类型建模：创建对象类型（含属性与数据源映射）
+  createObjectType(def: {
+    apiName: string; displayName: string; description?: string;
+    properties?: Array<Record<string, unknown>>;
+    sourceConnectionId?: string; sourceTable?: string;
+    titleProperty?: string;
+  }): Promise<unknown>;
+  // 关系类型建模：创建关系类型
+  createLinkType(def: {
+    apiName: string; displayName: string; description?: string;
+    sourceType: string; targetType: string;
+    cardinality?: 'one_to_one' | 'one_to_many' | 'many_to_one' | 'many_to_many';
+    joinType?: 'foreign_key' | 'junction_table';
+    sourceColumn?: string; targetColumn?: string;
+    junctionTable?: string; junctionSourceColumn?: string; junctionTargetColumn?: string;
+  }): Promise<unknown>;
   // 派生/函数建模：注册函数、给对象类型加属性、计算派生属性验证
   createFunction(def: {
     apiName: string; displayName: string; description?: string; body: string;
@@ -117,8 +133,8 @@ const TOOL_GROUPS: Record<string, string[]> = {
   alerts: ['list_alerts'],
   // 受限 NL2SQL：LLM 生成只读 SELECT，在 S1 源库白名单表内执行（不回写源）
   sql: ['run_sql'],
-  // 数据源建模：列出数据源 / 读取源表结构与样例（只读；创建动作需用户在前端确认）
-  modeling: ['list_source_connections', 'list_source_tables', 'inspect_source_table', 'list_link_types', 'inspect_object_type', 'list_functions', 'create_function', 'delete_function', 'add_object_type_property', 'compute_derived', 'invoke_function', 'create_action', 'create_rule', 'delete_instance', 'list_value_types'],
+  // 数据源建模：列出数据源 / 读取源表结构与样例 / 创建对象类型与关系类型
+  modeling: ['list_source_connections', 'list_source_tables', 'inspect_source_table', 'list_link_types', 'inspect_object_type', 'create_object_type', 'create_link_type', 'list_functions', 'create_function', 'delete_function', 'add_object_type_property', 'compute_derived', 'invoke_function', 'create_action', 'create_rule', 'delete_instance', 'list_value_types'],
   // 删除操作：删除对象类型/关系类型/动作/规则/值类型/共享属性/工作流
   delete: ['delete_object_type', 'delete_link_type', 'delete_action', 'delete_rule', 'delete_value_type', 'delete_shared_property', 'delete_workflow'],
   // 共享属性管理：列出共享属性
@@ -424,8 +440,69 @@ function allToolSpecs(): ToolSpec[] {
       function: {
         name: 'list_source_connections',
         description:
-          '列出已接入的 S1 数据源（名称、类型、数据库）。用于"把某数据源里的某张表引入并创建对象类型"时先确定数据源。',
+          '列出已接入的 S1 数据源（名称、类型、数据库、schema）。用于"把某数据源里的某张表引入并创建对象类型"时先确定数据源。',
         parameters: { type: 'object', properties: {}, required: [] },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_object_type',
+        description:
+          '创建对象类型，可同时绑定数据源表并映射属性。创建前应先 list_source_connections 和 inspect_source_table 确认源表结构。' +
+          '属性定义中 sourceMapping 指定源列映射，如 {apiName:"empCode", displayName:"工号", type:"string", sourceMapping:{column:"emp_code"}}。',
+        parameters: {
+          type: 'object',
+          properties: {
+            apiName: { type: 'string', description: '对象类型 apiName（PascalCase，唯一）' },
+            displayName: { type: 'string', description: '显示名' },
+            description: { type: 'string', description: '描述' },
+            properties: {
+              type: 'array',
+              description: '属性定义数组：[{apiName, displayName, type, required, description, sourceMapping?:{column}, derivation?:{...}}]',
+              items: { type: 'object' },
+            },
+            sourceConnectionId: { type: 'string', description: '数据源连接 id（来自 list_source_connections）' },
+            sourceTable: { type: 'string', description: '源表名' },
+            titleProperty: { type: 'string', description: '标题属性 apiName（用于显示）' },
+          },
+          required: ['apiName', 'displayName'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_link_type',
+        description:
+          '创建关系类型，定义两个对象类型之间的关联。支持外键模式（foreign_key）和中间表模式（junction_table）。' +
+          '创建前应先确认源/目标对象类型已存在，并理解数据模型。',
+        parameters: {
+          type: 'object',
+          properties: {
+            apiName: { type: 'string', description: '关系类型 apiName' },
+            displayName: { type: 'string', description: '显示名' },
+            description: { type: 'string', description: '描述' },
+            sourceType: { type: 'string', description: '源对象类型 apiName' },
+            targetType: { type: 'string', description: '目标对象类型 apiName' },
+            cardinality: {
+              type: 'string',
+              enum: ['one_to_one', 'one_to_many', 'many_to_one', 'many_to_many'],
+              description: '基数关系',
+            },
+            joinType: {
+              type: 'string',
+              enum: ['foreign_key', 'junction_table'],
+              description: '关联方式：foreign_key=外键列在源表，junction_table=中间表',
+            },
+            sourceColumn: { type: 'string', description: '外键列名（joinType=foreign_key 时必填）' },
+            targetColumn: { type: 'string', description: '目标表主键列（默认 id）' },
+            junctionTable: { type: 'string', description: '中间表名（joinType=junction_table 时必填）' },
+            junctionSourceColumn: { type: 'string', description: '中间表中指向源表的外键列' },
+            junctionTargetColumn: { type: 'string', description: '中间表中指向目标表的外键列' },
+          },
+          required: ['apiName', 'displayName', 'sourceType', 'targetType'],
+        },
       },
     },
     {
@@ -913,6 +990,18 @@ function buildToolMap(rt: AgentRuntime, cfg: AIPAgentConfig) {
       return rt.runSql(a.sql, allow, a.limit);
     },
     list_source_connections: async () => rt.listSourceConnections(),
+    create_object_type: async (a: any) => rt.createObjectType({
+      apiName: a.apiName, displayName: a.displayName, description: a.description,
+      properties: a.properties, sourceConnectionId: a.sourceConnectionId,
+      sourceTable: a.sourceTable, titleProperty: a.titleProperty,
+    }),
+    create_link_type: async (a: any) => rt.createLinkType({
+      apiName: a.apiName, displayName: a.displayName, description: a.description,
+      sourceType: a.sourceType, targetType: a.targetType, cardinality: a.cardinality,
+      joinType: a.joinType, sourceColumn: a.sourceColumn, targetColumn: a.targetColumn,
+      junctionTable: a.junctionTable, junctionSourceColumn: a.junctionSourceColumn,
+      junctionTargetColumn: a.junctionTargetColumn,
+    }),
     list_link_types: async (a: any) => {
       const r: any = await rt.listLinkTypes({ keyword: a?.keyword, limit: a?.limit, offset: a?.offset });
       if (Array.isArray(r)) return r;
