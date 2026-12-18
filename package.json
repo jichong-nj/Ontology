@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "scripts": {
-    "db:init": "psql \"$DATABASE_URL\" -f packages/ontology-core/sql/schema.sql",
+    "db:init": "psql \"$DATABASE_URL\" -f packages/ontology-core/sql/schema.sql && psql \"$DATABASE_URL\" -f packages/ontology-core/sql/scenario.sql",
     "test": "vitest run",
     "test:watch": "vitest",
     "qa:automation": "node scripts/qa-automation.mjs",
@@ -16,7 +16,10 @@
     "qa:automation:all": "npm run qa:automation && npm run qa:automation:ui",
     "seed:emergency": "tsx scripts/seed-emergency.ts",
     "seed:emergency-workflow": "tsx scripts/seed-emergency-workflow.ts",
-    "sync:all": "tsx scripts/sync-all-types.ts"
+    "sync:all": "tsx scripts/sync-all-types.ts",
+    "scenario:init": "psql \"${DATABASE_URL:-postgresql://ontology:ontology@localhost:5432/ontology}\" -f packages/ontology-core/sql/scenario.sql",
+    "seed:world-cup": "tsx scripts/seed-world-cup.ts",
+    "qa:scenario": "node scripts/qa-scenario.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.5.4",

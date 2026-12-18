@@ -53,6 +53,7 @@ const panelSections = computed<MenuSection[]>(() => {
         { key: 'shared', label: 'Shared Properties', to: '/s2/shared-properties', icon: '🌐', count: sharedCount.value },
         { key: 'value-types', label: 'Value Types', to: '/s2/value-types', icon: '🏷️' },
         { key: 'explore', label: 'Object Explorer', to: '/s2/explore', icon: '🧭' },
+        { key: 'scenarios', label: 'Scenario Lab', to: '/s2/scenarios', icon: '🧪' },
       ]},
     ];
   }

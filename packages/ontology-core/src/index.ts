@@ -14,3 +14,6 @@ export { TypeScriptFunctionSandbox } from './function-sandbox';
 export type { TsFn } from './function-sandbox';
 export { RuleScheduler } from './rule-scheduler';
 export type { RuleSchedulerOptions, RuleEvaluationResult } from './rule-scheduler';
+
+export { ScenarioService } from './scenario';
+export type { Scenario, ScenarioStep, ScenarioEdit, ScenarioCreateInput, ScenarioStepInput } from './scenario';

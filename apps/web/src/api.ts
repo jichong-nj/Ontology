@@ -595,3 +595,59 @@ export const workflow = {
   resume: (id: string, payload: any) => http.post(`/workflow-runs/${encodeURIComponent(id)}/resume`, payload).then((r) => r.data),
   runDetail: (id: string) => http.get<any>(`/workflow-runs/${encodeURIComponent(id)}`).then((r) => r.data),
 };
+
+// ---------- Scenario（情景推演 / Step 沙盒） ----------
+export interface ScenarioDTO {
+  id: string;
+  name: string;
+  description?: string;
+  status: 'active' | 'merged' | 'archived' | string;
+  metricFunction?: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
+  mergedAt?: string | null;
+}
+
+export interface ScenarioStepDTO {
+  id: string;
+  scenarioId: string;
+  seq: number;
+  parentStepId?: string | null;
+  label?: string;
+  triggerKind: string;
+  actionApiName?: string | null;
+  actionArgs: Record<string, unknown>;
+  status: 'running' | 'succeeded' | 'failed' | string;
+  actor: string;
+  startedAt: string;
+  finishedAt?: string | null;
+  error?: string | null;
+  editsCount?: number;
+}
+
+export const scenario = {
+  list: () => http.get<ScenarioDTO[]>('/scenarios').then((r) => r.data),
+  create: (body: { name: string; description?: string; metricFunction?: string }) =>
+    http.post<ScenarioDTO>('/scenarios', body).then((r) => r.data),
+  get: (id: string) => http.get<ScenarioDTO>(`/scenarios/${encodeURIComponent(id)}`).then((r) => r.data),
+  remove: (id: string) => http.delete(`/scenarios/${encodeURIComponent(id)}`).then((r) => r.data),
+  steps: (id: string) => http.get<ScenarioStepDTO[]>(`/scenarios/${encodeURIComponent(id)}/steps`).then((r) => r.data),
+  instances: (id: string, objectType: string, asOfStep?: number) =>
+    http.get<any[]>(`/scenarios/${encodeURIComponent(id)}/instances/${objectType}`, {
+      params: asOfStep === undefined ? {} : { asOfStep },
+    }).then((r) => r.data),
+  addStep: (id: string, body: { actionApiName: string; args?: any; label?: string; triggerKind?: string }) =>
+    http.post<any>(`/scenarios/${encodeURIComponent(id)}/steps`, body).then((r) => r.data),
+  invokeFunction: (id: string, fnApiName: string, body: { args?: any; asOfStep?: number; stepId?: string; storeMetric?: boolean }) =>
+    http.post<any>(`/scenarios/${encodeURIComponent(id)}/functions/${encodeURIComponent(fnApiName)}/invoke`, body).then((r) => r.data),
+  stepDiff: (id: string, stepId: string) =>
+    http.get<any>(`/scenarios/${encodeURIComponent(id)}/steps/${encodeURIComponent(stepId)}/diff`).then((r) => r.data),
+  stepMetric: (id: string, stepId: string) =>
+    http.get<any>(`/scenarios/${encodeURIComponent(id)}/steps/${encodeURIComponent(stepId)}/metrics`).then((r) => r.data),
+  branch: (id: string, body: { fromStepSeq?: number; name?: string }) =>
+    http.post<ScenarioDTO>(`/scenarios/${encodeURIComponent(id)}/branch`, body).then((r) => r.data),
+  merge: (id: string, body: { upToStepSeq?: number }) =>
+    http.post<any>(`/scenarios/${encodeURIComponent(id)}/merge`, body).then((r) => r.data),
+};

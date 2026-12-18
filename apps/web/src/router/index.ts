@@ -20,6 +20,7 @@ import EmergencyDetail from '@/pages/emergency/EmergencyDetail.vue';
 import EmergencyInbox from '@/pages/emergency/EmergencyInbox.vue';
 import WorkflowList from '@/pages/workflow/WorkflowList.vue';
 import WorkflowEditor from '@/pages/workflow/WorkflowEditor.vue';
+import ScenarioWorkbench from '@/pages/scenario/ScenarioWorkbench.vue';
 
 const routes = [
   { path: '/', component: Overview, meta: { title: 'Ontology Manager' } },
@@ -64,6 +65,7 @@ const routes = [
       { path: 'shared-properties', component: S2SharedProperties, meta: { title: 'Shared Properties' } },
       { path: 'value-types', component: S2ValueTypes, meta: { title: 'Value Types' } },
       { path: 'explore/:objectType?', component: S2Explore, meta: { title: '探索' } },
+      { path: 'scenarios', component: ScenarioWorkbench, meta: { title: 'Scenario 情景推演' } },
     ],
   },
 ];

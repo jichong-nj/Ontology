@@ -2,7 +2,7 @@
 // 连接 ontology 元数据库，暴露 REST 端点供前端消费。
 import express from 'express';
 import { Pool } from 'pg';
-import { PostgresMetadataRepository, TypeScriptFunctionSandbox, onObjectWrite, ensureRid, evaluateRuleCondition, isCronExpression } from '@ontology/ontology-core';
+import { PostgresMetadataRepository, TypeScriptFunctionSandbox, ScenarioService, onObjectWrite, ensureRid, evaluateRuleCondition, isCronExpression } from '@ontology/ontology-core';
 import { EmergencyService } from '@ontology/emergency-response';
 import { WorkflowRepository, WorkflowEngine, WorkflowRuntime } from '@ontology/workflow-builder';
 import type { OntologyFunction, ActionType, AutomationRule } from '@ontology/ontology-core';
@@ -21,6 +21,7 @@ import {
   buildSandbox,
   registerDbFunctions,
   runWithReadOnly,
+  isReadOnlyExecution,
 } from '@ontology/enterprise-biz';
 import { RuleScheduler } from '@ontology/ontology-core';
 import { AIPAgent, trimHistory, estimateTokens, buildAgentTools } from '@ontology/ai-orchestration';
@@ -37,6 +38,7 @@ const META_URL =
 
 const pool = new Pool({ connectionString: META_URL });
 const repo = new PostgresMetadataRepository(pool);
+const scenarioService = new ScenarioService(pool, repo);
 const store = new PostgresMappingStore(pool);
 const mappingSvc = new MappingService(store, repo);
 
@@ -2815,6 +2817,268 @@ app.get('/api/s2/validation-issues', async (req, res) => {
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
+});
+
+
+// ---------- Scenario（情景推演 / Step 沙盒） ----------
+// A scenario overlays edits on the base Ontology; type metadata is shared.
+// Functions/actions receive a scenario-aware repository. All reads resolve
+// base + edits up to an optional step; writes are staged as scenario_edit rows.
+const scenarioBlockedMethods = new Set([
+  'clearObjectWrites', 'clearLinkInstances',
+  'createObjectType', 'updateObjectType', 'deleteObjectType',
+  'createLinkType', 'updateLinkType', 'deleteLinkType',
+  'createRule', 'updateRule', 'deleteRule',
+  'createAction', 'updateAction', 'deleteAction',
+  'createFunction', 'updateFunction', 'deleteFunction',
+  'createNotification', 'createStagedEffect', 'finishStagedEffect',
+  'createAutomationRun', 'finishAutomationRun',
+  'createSharedProperty', 'deleteSharedProperty',
+  'aggregateQuery', 'searchAround', 'aggregateScalar',
+  'aggregateByProperty', 'histogramByProperty', 'computeDerived',
+]);
+
+function scenarioRepoFor(scenarioId: string, stepId: string | undefined, asOfStepSeq?: number) {
+  return new Proxy(repo, {
+    get(target, prop, receiver) {
+      if (typeof prop !== 'string') return Reflect.get(target, prop, receiver);
+      if (prop === 'listObjectProperties') {
+        return (objectType: string) => scenarioService.listEffectiveObjects(scenarioId, objectType, asOfStepSeq);
+      }
+      if (prop === 'listInstances') {
+        return (objectType: string, opts: any = {}) =>
+          scenarioService.listInstances(scenarioId, objectType, { ...(opts ?? {}), asOfStepSeq });
+      }
+      if (prop === 'listLinkInstances') {
+        return (linkType: string, sourceRid?: string) =>
+          scenarioService.listEffectiveLinks(scenarioId, linkType, asOfStepSeq, sourceRid);
+      }
+      if (prop === 'writeObjectPatch') {
+        return async (objectType: string, objectRid: string, patch: unknown, actor: string) => {
+          if (isReadOnlyExecution()) throw new Error('只读函数禁止在 scenario 中写对象');
+          if (!stepId) throw new Error('scenario 写操作缺少 stepId（请通过 Scenario Step 执行 Action）');
+          return scenarioService.stageObjectPatch(scenarioId, stepId, objectType, objectRid, patch, actor, 'scenario-function');
+        };
+      }
+      if (prop === 'deleteObjectWrite') {
+        return async (objectType: string, objectRid: string) => {
+          if (isReadOnlyExecution()) throw new Error('只读函数禁止在 scenario 中删除对象');
+          if (!stepId) throw new Error('scenario 写操作缺少 stepId');
+          await scenarioService.stageObjectDelete(scenarioId, stepId, objectType, objectRid, 'scenario-function');
+          return true;
+        };
+      }
+      if (prop === 'createLinkInstance') {
+        return async (linkType: string, sourceRid: string, targetRid: string) => {
+          if (isReadOnlyExecution()) throw new Error('只读函数禁止在 scenario 中创建关系');
+          if (!stepId) throw new Error('scenario 写操作缺少 stepId');
+          await scenarioService.stageLinkAdd(scenarioId, stepId, linkType, sourceRid, targetRid, 'scenario-function');
+        };
+      }
+      if (prop === 'deleteLinkInstancesForRid') {
+        return async (objectType: string, objectRid: string) => {
+          if (isReadOnlyExecution()) throw new Error('只读函数禁止在 scenario 中删除关系');
+          if (!stepId) throw new Error('scenario 写操作缺少 stepId');
+          return scenarioService.deleteLinkInstancesForRid(scenarioId, stepId, objectType, objectRid, 'scenario-function');
+        };
+      }
+      if (scenarioBlockedMethods.has(prop)) {
+        return async () => {
+          throw new Error(`scenario 中禁止调用 ${prop}（场景只允许本体实例编辑，不能改变元数据、触发通知或生产自动化）`);
+        };
+      }
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  }) as any;
+}
+
+// Build a fresh sandbox per scenario execution. The shared server sandbox has
+// one mutable ctx and is intentionally not used here (concurrent scenarios would
+// otherwise read each other's context).
+async function scenarioSandbox(scenarioId: string, stepId: string | undefined, asOfStepSeq?: number) {
+  const srepo = scenarioRepoFor(scenarioId, stepId, asOfStepSeq);
+  const sb = new TypeScriptFunctionSandbox();
+  sb.setContext({
+    repo: srepo,
+    objects: (objectType) => scenarioService.listEffectiveObjects(scenarioId, objectType, asOfStepSeq),
+    links: (linkType) => scenarioService.listEffectiveLinks(scenarioId, linkType, asOfStepSeq),
+  });
+  await registerDbFunctions(srepo, sb);
+  return { sb, srepo };
+}
+
+async function executeScenarioFunction(
+  scenarioId: string,
+  fnApiName: string,
+  args: Record<string, unknown>,
+  opts: { stepId?: string; asOfStepSeq?: number } = {},
+): Promise<unknown> {
+  const fn = await repo.getFunction(fnApiName);
+  if (!fn) throw new Error(`函数未注册: ${fnApiName}`);
+  const inputIssues = await validateActionParams({ parameters: fn.inputs ?? [] }, args);
+  if (inputIssues.length) {
+    throw new Error(`参数校验失败: ${inputIssues.map((i: any) => `${i.property}: ${i.message}`).join('; ')}`);
+  }
+  const { sb } = await scenarioSandbox(scenarioId, opts.stepId, opts.asOfStepSeq);
+  const run = () => sb.execute(fnApiName, args);
+  const result = fn.kind === 'query' ? await runWithReadOnly(run) : await run();
+  return result;
+}
+
+app.get('/api/scenarios', async (_req, res) => {
+  try { res.json(await scenarioService.listScenarios()); }
+  catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/scenarios', async (req, res) => {
+  try {
+    const { name, description, metricFunction, createdBy, expiresInDays } = req.body ?? {};
+    const scenario = await scenarioService.createScenario({ name, description, metricFunction, createdBy, expiresInDays });
+    res.status(201).json(scenario);
+  } catch (e: any) { res.status(400).json({ error: e.message }); }
+});
+
+app.get('/api/scenarios/:id', async (req, res) => {
+  try {
+    const s = await scenarioService.getScenario(req.params.id);
+    if (!s) return res.status(404).json({ error: 'Scenario 不存在' });
+    res.json(s);
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+app.delete('/api/scenarios/:id', async (req, res) => {
+  try {
+    await scenarioService.deleteScenario(req.params.id);
+    res.json({ ok: true });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/scenarios/:id/steps', async (req, res) => {
+  try {
+    if (!(await scenarioService.getScenario(req.params.id))) return res.status(404).json({ error: 'Scenario 不存在' });
+    res.json(await scenarioService.listSteps(req.params.id));
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Create AND execute one scenario step. The action is staged; nothing touches
+// production objects/events/automations/side effects.
+app.post('/api/scenarios/:id/steps', async (req, res) => {
+  let step: any = null;
+  try {
+    const scenario = await scenarioService.getScenario(req.params.id);
+    if (!scenario) return res.status(404).json({ error: 'Scenario 不存在' });
+    if (scenario.status !== 'active') return res.status(400).json({ error: `Scenario 当前状态不可编辑: ${scenario.status}` });
+    const { actionApiName, args, label, triggerKind, actor } = req.body ?? {};
+    if (!actionApiName) return res.status(400).json({ error: 'actionApiName 必填' });
+    const action = await repo.getAction(actionApiName);
+    if (!action) return res.status(404).json({ error: `动作未注册: ${actionApiName}` });
+    if (action.effect?.kind !== 'function' || !action.effect.ref) {
+      return res.status(400).json({ error: `仅支持 function 类型动作，当前为 ${action.effect?.kind}` });
+    }
+    const actionArgs = (args ?? {}) as Record<string, unknown>;
+    const issues = await validateActionParams(action, actionArgs);
+    if (issues.length) {
+      return res.status(400).json({ error: issues.map((i: any) => `${i.property}: ${i.message}`).join('; '), issues });
+    }
+    step = await scenarioService.createStep(scenario.id, {
+      label: label || action.displayName || actionApiName,
+      triggerKind: triggerKind || 'manual',
+      actionApiName,
+      actionArgs,
+      actor: actor || 'local',
+    });
+    const result = await executeScenarioFunction(scenario.id, action.effect.ref, actionArgs, {
+      stepId: step.id, asOfStepSeq: step.seq,
+    });
+    let finished = await scenarioService.finishStep(step.id, 'succeeded');
+    let metrics: unknown = null;
+    let metricError: string | undefined;
+    if (scenario.metricFunction) {
+      try {
+        metrics = await executeScenarioFunction(scenario.id, scenario.metricFunction, {}, { asOfStepSeq: finished.seq });
+        await scenarioService.saveMetric(scenario.id, finished.id, scenario.metricFunction, metrics);
+      } catch (me: any) {
+        metricError = me.message;
+        console.error('[scenario] metric function failed:', me.message);
+      }
+    }
+    res.json({ ok: true, step: finished, result, metrics, metricError });
+  } catch (e: any) {
+    if (step?.id) {
+      try {
+        await scenarioService.deleteStepEdits(step.id);
+        await scenarioService.finishStep(step.id, 'failed', e.message);
+      } catch { /* ignore cleanup error */ }
+    }
+    res.status(400).json({ error: e.message, step });
+  }
+});
+
+// Execute a query (or edit with stepId) function inside the scenario context.
+// asOfStep is a step sequence number; 0 means baseline (no scenario edits).
+app.post('/api/scenarios/:id/functions/:fnApiName/invoke', async (req, res) => {
+  try {
+    const scenario = await scenarioService.getScenario(req.params.id);
+    if (!scenario) return res.status(404).json({ error: 'Scenario 不存在' });
+    const body = req.body ?? {};
+    const args = (body.args ?? {}) as Record<string, unknown>;
+    const asOfRaw = body.asOfStep;
+    const asOfStepSeq = asOfRaw === undefined || asOfRaw === null || asOfRaw === ''
+      ? undefined
+      : Number(asOfRaw);
+    if (asOfStepSeq !== undefined && !Number.isFinite(asOfStepSeq)) return res.status(400).json({ error: 'asOfStep 必须是数字' });
+    const stepId = body.stepId ? String(body.stepId) : undefined;
+    const result = await executeScenarioFunction(scenario.id, req.params.fnApiName, args, { stepId, asOfStepSeq });
+    if (body.storeMetric && scenario.metricFunction === req.params.fnApiName) {
+      await scenarioService.saveMetric(scenario.id, stepId ?? null, req.params.fnApiName, result);
+    }
+    res.json({ ok: true, function: req.params.fnApiName, asOfStep: asOfStepSeq ?? null, result });
+  } catch (e: any) { res.status(400).json({ error: e.message }); }
+});
+
+// Effective instances at a scenario step (optional asOfStep sequence).
+app.get('/api/scenarios/:id/instances/:objectType', async (req, res) => {
+  try {
+    const scenario = await scenarioService.getScenario(req.params.id);
+    if (!scenario) return res.status(404).json({ error: 'Scenario 不存在' });
+    const raw = req.query.asOfStep;
+    const asOfStepSeq = raw === undefined || raw === '' ? undefined : Number(raw);
+    if (asOfStepSeq !== undefined && !Number.isFinite(asOfStepSeq)) return res.status(400).json({ error: 'asOfStep 必须是数字' });
+    res.json(await scenarioService.listEffectiveObjects(scenario.id, req.params.objectType, asOfStepSeq));
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/scenarios/:id/steps/:stepId/diff', async (req, res) => {
+  try {
+    const step = await scenarioService.getStep(req.params.stepId);
+    if (!step || step.scenarioId !== req.params.id) return res.status(404).json({ error: 'Step 不存在' });
+    res.json(await scenarioService.diffStep(req.params.id, step.seq));
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/scenarios/:id/steps/:stepId/metrics', async (req, res) => {
+  try {
+    const step = await scenarioService.getStep(req.params.stepId);
+    if (!step || step.scenarioId !== req.params.id) return res.status(404).json({ error: 'Step 不存在' });
+    res.json(await scenarioService.getLatestMetric(req.params.id, step.id));
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/scenarios/:id/branch', async (req, res) => {
+  try {
+    const steps = await scenarioService.listSteps(req.params.id);
+    const seq = req.body?.fromStepSeq !== undefined ? Number(req.body.fromStepSeq) : (steps[steps.length - 1]?.seq ?? 0);
+    const s = await scenarioService.branchScenario(req.params.id, seq, req.body?.name);
+    res.status(201).json(s);
+  } catch (e: any) { res.status(400).json({ error: e.message }); }
+});
+
+app.post('/api/scenarios/:id/merge', async (req, res) => {
+  try {
+    const upTo = req.body?.upToStepSeq !== undefined ? Number(req.body.upToStepSeq) : undefined;
+    res.json(await scenarioService.mergeScenario(req.params.id, upTo));
+  } catch (e: any) { res.status(400).json({ error: e.message }); }
 });
 
 // ---------- 系统维护：手动重新灌入业务数据 ----------
