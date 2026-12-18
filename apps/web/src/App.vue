@@ -15,6 +15,7 @@ const iconNav = [
   { icon: '📦', key: 's2', label: 'Ontology', to: '/s2/object-types' },
   { icon: '🔔', key: 'alerts', label: 'Alerts', to: '/alerts', badge: true },
   { icon: '🤖', key: 'aip', label: 'AIP', to: '/aip' },
+  { icon: '🧱', key: 'apps', label: 'Apps', to: '/apps' },
 ];
 
 // 顶部告警图标徽标（实时未读/总数）
@@ -53,7 +54,6 @@ const panelSections = computed<MenuSection[]>(() => {
         { key: 'shared', label: 'Shared Properties', to: '/s2/shared-properties', icon: '🌐', count: sharedCount.value },
         { key: 'value-types', label: 'Value Types', to: '/s2/value-types', icon: '🏷️' },
         { key: 'explore', label: 'Object Explorer', to: '/s2/explore', icon: '🧭' },
-        { key: 'scenarios', label: 'Scenario Lab', to: '/s2/scenarios', icon: '🧪' },
       ]},
     ];
   }
@@ -69,6 +69,13 @@ const panelSections = computed<MenuSection[]>(() => {
     return [
       { title: 'Data Sources', items: [
         { key: 'connections', label: 'Connections', to: '/s1/connections', icon: '🔌' },
+      ]},
+    ];
+  }
+  if (path.startsWith('/apps')) {
+    return [
+      { title: 'Apps', items: [
+        { key: 'apps-list', label: 'All Apps', to: '/apps', icon: '🧱' },
       ]},
     ];
   }
@@ -107,6 +114,7 @@ const activeIcon = computed(() => {
   if (route.path.startsWith('/emergency')) return 'emergency';
   if (route.path.startsWith('/alerts')) return 'alerts';
   if (route.path.startsWith('/aip')) return 'aip';
+  if (route.path.startsWith('/apps')) return 'apps';
   if (route.path.startsWith('/s2')) return 's2';
   if (route.path.startsWith('/s1')) return 's1';
   return 'home';

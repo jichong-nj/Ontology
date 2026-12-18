@@ -651,3 +651,28 @@ export const scenario = {
   merge: (id: string, body: { upToStepSeq?: number }) =>
     http.post<any>(`/scenarios/${encodeURIComponent(id)}/merge`, body).then((r) => r.data),
 };
+
+// ---------- S4 应用构建（页面 + 组件 + 发布） ----------
+export interface ApplicationDTO {
+  id: string;
+  name: string;
+  description?: string;
+  status: 'draft' | 'published' | string;
+  definition: Record<string, any>;
+  publishedDefinition?: Record<string, any> | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string | null;
+}
+
+export const apps = {
+  list: () => http.get<ApplicationDTO[]>('/apps').then((r) => r.data),
+  get: (id: string) => http.get<ApplicationDTO>(`/apps/${encodeURIComponent(id)}`).then((r) => r.data),
+  create: (body: { name: string; description?: string }) =>
+    http.post<ApplicationDTO>('/apps', body).then((r) => r.data),
+  update: (id: string, body: { name?: string; description?: string; definition?: any }) =>
+    http.put<ApplicationDTO>(`/apps/${encodeURIComponent(id)}`, body).then((r) => r.data),
+  remove: (id: string) => http.delete(`/apps/${encodeURIComponent(id)}`).then((r) => r.data),
+  publish: (id: string) => http.post<ApplicationDTO>(`/apps/${encodeURIComponent(id)}/publish`).then((r) => r.data),
+};

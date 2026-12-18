@@ -17,3 +17,6 @@ export type { RuleSchedulerOptions, RuleEvaluationResult } from './rule-schedule
 
 export { ScenarioService } from './scenario';
 export type { Scenario, ScenarioStep, ScenarioEdit, ScenarioCreateInput, ScenarioStepInput } from './scenario';
+
+export { ApplicationService, defaultApplicationDefinition } from './application';
+export type { ApplicationRecord, ApplicationInput } from './application';

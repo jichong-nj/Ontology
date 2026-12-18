@@ -1,6 +1,8 @@
 # Scenario 情景推演 + World Cup 2026 预测
 
 > 实现日期：2026-12-18
+>
+> 后续说明：专用 ScenarioWorkbench 前端已移除，被通用 Apps Builder 取代；本文保留 Scenario/Step 后端设计、World Cup 模型与测试说明。
 > 目标：在现有 Ontology 平台上实现 Scenario/Step 沙盒，并用“世界杯排名与得分预测”做一次完整的预测验证。
 
 ## 1. 背景

@@ -121,8 +121,19 @@ export interface Dashboard {
 
 ## 6. 实现状态
 
-**S4 应用构建未实现**。当前仅停留在 `packages/app-builder/src/contracts.ts` 的**接口契约层**（`Application` / `ObjectView` / `Dashboard` / `AppComponent`），无后端路由、无数据库表、无前端页面。
+已实现基础版本（见 [APP-BUILDER.md](APP-BUILDER.md)）：
 
-- 低代码应用、对象视图配置、看板/仪表盘均属规划能力。
-- 分析展示能力目前由 S3 的 `Overview.vue` / `AlertsPage.vue`（对象检索、聚合直方图、关系图谱）部分覆盖，但未抽象为可配置的应用构件。
-- 后端无 `/api/s4/*` 路由（参见 `apps/server/src/index.ts`）。
+- `application` 表与 `ApplicationService`（`/api/apps`）
+- Definition：页面 + 组件 + Scenario 开关
+- Builder：页面、组件、配置、保存、发布、预览
+- Runtime：Markdown、Object Table、Metric、Action、Function 五类组件
+- 发布快照（draft / publishedDefinition）与预览稿
+- Runtime 可启用 Scenario：对象/指标/函数读取当前 Scenario/Step，Action 生成 Scenario Step
+- 示例应用：保密业务概览、World Cup 情景分析
+
+尚未实现：
+
+- **ObjectView / Dashboard** 仍停留在契约层，尚未做成独立页面
+- 图表、对象详情、时间线等更丰富组件
+- 拖拽布局、行选择、组件联动、权限、版本历史
+- AIP 自动生成 App 定义

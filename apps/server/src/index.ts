@@ -2,7 +2,7 @@
 // 连接 ontology 元数据库，暴露 REST 端点供前端消费。
 import express from 'express';
 import { Pool } from 'pg';
-import { PostgresMetadataRepository, TypeScriptFunctionSandbox, ScenarioService, onObjectWrite, ensureRid, evaluateRuleCondition, isCronExpression } from '@ontology/ontology-core';
+import { PostgresMetadataRepository, TypeScriptFunctionSandbox, ScenarioService, ApplicationService, onObjectWrite, ensureRid, evaluateRuleCondition, isCronExpression } from '@ontology/ontology-core';
 import { EmergencyService } from '@ontology/emergency-response';
 import { WorkflowRepository, WorkflowEngine, WorkflowRuntime } from '@ontology/workflow-builder';
 import type { OntologyFunction, ActionType, AutomationRule } from '@ontology/ontology-core';
@@ -39,6 +39,7 @@ const META_URL =
 const pool = new Pool({ connectionString: META_URL });
 const repo = new PostgresMetadataRepository(pool);
 const scenarioService = new ScenarioService(pool, repo);
+const applicationService = new ApplicationService(pool);
 const store = new PostgresMappingStore(pool);
 const mappingSvc = new MappingService(store, repo);
 
@@ -3079,6 +3080,49 @@ app.post('/api/scenarios/:id/merge', async (req, res) => {
     const upTo = req.body?.upToStepSeq !== undefined ? Number(req.body.upToStepSeq) : undefined;
     res.json(await scenarioService.mergeScenario(req.params.id, upTo));
   } catch (e: any) { res.status(400).json({ error: e.message }); }
+});
+
+
+// ---------- S4 应用构建（Workshop 风格：页面 + 组件 + 发布） ----------
+// Application definitions are stored as JSON; runtime widgets call the existing
+// Ontology APIs (or Scenario APIs when the application enables scenarios).
+app.get('/api/apps', async (_req, res) => {
+  try { res.json(await applicationService.list()); }
+  catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/apps', async (req, res) => {
+  try {
+    const app = await applicationService.create(req.body ?? {});
+    res.status(201).json(app);
+  } catch (e: any) { res.status(400).json({ error: e.message }); }
+});
+
+app.get('/api/apps/:id', async (req, res) => {
+  try {
+    const app = await applicationService.get(req.params.id);
+    if (!app) return res.status(404).json({ error: '应用不存在' });
+    res.json(app);
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/apps/:id', async (req, res) => {
+  try {
+    const { name, description, definition } = req.body ?? {};
+    res.json(await applicationService.update(req.params.id, { name, description, definition }));
+  } catch (e: any) { res.status(400).json({ error: e.message }); }
+});
+
+app.delete('/api/apps/:id', async (req, res) => {
+  try {
+    await applicationService.delete(req.params.id);
+    res.json({ ok: true });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/apps/:id/publish', async (req, res) => {
+  try { res.json(await applicationService.publish(req.params.id)); }
+  catch (e: any) { res.status(400).json({ error: e.message }); }
 });
 
 // ---------- 系统维护：手动重新灌入业务数据 ----------

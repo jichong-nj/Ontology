@@ -20,7 +20,9 @@ import EmergencyDetail from '@/pages/emergency/EmergencyDetail.vue';
 import EmergencyInbox from '@/pages/emergency/EmergencyInbox.vue';
 import WorkflowList from '@/pages/workflow/WorkflowList.vue';
 import WorkflowEditor from '@/pages/workflow/WorkflowEditor.vue';
-import ScenarioWorkbench from '@/pages/scenario/ScenarioWorkbench.vue';
+import AppList from '@/pages/apps/AppList.vue';
+import AppBuilder from '@/pages/apps/AppBuilder.vue';
+import AppRuntime from '@/pages/apps/AppRuntime.vue';
 
 const routes = [
   { path: '/', component: Overview, meta: { title: 'Ontology Manager' } },
@@ -31,6 +33,9 @@ const routes = [
   { path: '/aip', component: AIPPage, meta: { title: 'AIP Chat' } },
   { path: '/aip/agents', component: AIPAgentManagement, meta: { title: 'Agent Management' } },
   { path: '/aip/providers', component: ProviderPage, meta: { title: 'Provider' } },
+  { path: '/apps', component: AppList, meta: { title: 'Apps' } },
+  { path: '/apps/:id/builder', component: AppBuilder, meta: { title: 'App Builder' } },
+  { path: '/apps/:id/run', component: AppRuntime, meta: { title: 'App Runtime' } },
   {
     path: '/s1',
     redirect: '/s1/connections',
@@ -65,7 +70,6 @@ const routes = [
       { path: 'shared-properties', component: S2SharedProperties, meta: { title: 'Shared Properties' } },
       { path: 'value-types', component: S2ValueTypes, meta: { title: 'Value Types' } },
       { path: 'explore/:objectType?', component: S2Explore, meta: { title: '探索' } },
-      { path: 'scenarios', component: ScenarioWorkbench, meta: { title: 'Scenario 情景推演' } },
     ],
   },
 ];

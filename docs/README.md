@@ -9,6 +9,7 @@
 | [S2-ontology-core.md](S2-ontology-core.md) | Ontology 内核 | F2.1 对象类型 · F2.2 关系类型 · F2.3 属性/派生 · F2.4 接口 · F2.5 动作 · F2.6 函数 · F2.7 接口方法运行时引擎 |
 | [SCENARIO-WORLD-CUP.md](SCENARIO-WORLD-CUP.md) | Scenario 情景推演 | Scenario/Step 沙盒 · World Cup 预测模型 · asOfStep 快照 · 分支 · 演示工作台 |
 | [S3-analysis-explorer.md](S3-analysis-explorer.md) | 分析与探索 | F3.1 对象浏览器 · F3.2 图表分析 · F3.3 图谱探索 |
+| [APP-BUILDER.md](APP-BUILDER.md) | Apps Builder | 页面 + 组件 + 数据绑定 + 发布/运行 · Scenario 上下文 |
 | [S4-app-builder.md](S4-app-builder.md) | 应用构建 | F4.1 低代码应用 · F4.2 对象视图 · F4.3 仪表盘看板 |
 | [S5-ai-orchestration.md](S5-ai-orchestration.md) | AI 决策编排 | F5.1 语义搜索 · F5.2 LLM 函数 · F5.3 智能体 · F5.4 NL2Query |
 | [S6-governance.md](S6-governance.md) | 权限与治理 | F6.1 角色权限 · F6.2 定义治理 · F6.3 审计日志 |
