@@ -33,6 +33,7 @@ const routes = [
   { path: '/aip', component: AIPPage, meta: { title: 'AIP Chat' } },
   { path: '/aip/agents', component: AIPAgentManagement, meta: { title: 'Agent Management' } },
   { path: '/aip/providers', component: ProviderPage, meta: { title: 'Provider' } },
+  { path: '/s2/scenarios', redirect: '/apps' },
   { path: '/apps', component: AppList, meta: { title: 'Apps' } },
   { path: '/apps/:id/builder', component: AppBuilder, meta: { title: 'App Builder' } },
   { path: '/apps/:id/run', component: AppRuntime, meta: { title: 'App Runtime' } },
