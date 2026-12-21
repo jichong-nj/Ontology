@@ -143,12 +143,28 @@ onMounted(load);
     </div>
 
     <el-alert
-      v-if="app && (preview || app.status !== 'published' || !app.publishedDefinition)"
+      v-if="preview"
       type="info"
       :closable="false"
       show-icon
       class="draft-tip"
-      :title="preview ? '预览草稿定义' : '当前显示草稿（应用尚未发布）'"
+      title="预览草稿定义"
+    />
+    <el-alert
+      v-else-if="app && (app.status !== 'published' || !app.publishedDefinition)"
+      type="info"
+      :closable="false"
+      show-icon
+      class="draft-tip"
+      title="当前显示草稿（应用尚未发布）"
+    />
+    <el-alert
+      v-else-if="app?.hasUnpublishedChanges"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="draft-tip"
+      title="应用存在未发布修改：当前运行使用上次发布快照。请回到 Builder 点击「发布」，或使用「预览」查看草稿。"
     />
 
     <div v-if="def?.scenarioEnabled" class="scenario-bar">

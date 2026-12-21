@@ -83,7 +83,7 @@ onMounted(load);
       <el-card v-for="app in list" :key="app.id" class="app-card" shadow="hover">
         <div class="card-top">
           <div class="app-name">{{ app.name }}</div>
-          <el-tag :type="app.status === 'published' ? 'success' : 'info'" size="small">{{ app.status === 'published' ? '已发布' : '草稿' }}</el-tag>
+          <el-tag :type="app.status === 'published' ? (app.hasUnpublishedChanges ? 'warning' : 'success') : 'info'" size="small">{{ app.status === 'published' ? (app.hasUnpublishedChanges ? '有未发布修改' : '已发布') : '草稿' }}</el-tag>
         </div>
         <div class="app-desc">{{ app.description || '暂无描述' }}</div>
         <div class="app-meta">

@@ -304,7 +304,7 @@ onMounted(load);
         <el-button link @click="router.push('/apps')">← 返回 Apps</el-button>
         <div class="title-row">
           <el-input v-model="name" class="app-name-input" placeholder="应用名称" />
-          <el-tag :type="app?.status === 'published' ? 'success' : 'info'">{{ app?.status === 'published' ? '已发布' : '草稿' }}</el-tag>
+          <el-tag :type="app?.status === 'published' ? (app?.hasUnpublishedChanges ? 'warning' : 'success') : 'info'">{{ app?.status === 'published' ? (app?.hasUnpublishedChanges ? '已发布 · 有未发布修改' : '已发布') : '草稿' }}</el-tag>
         </div>
         <el-input v-model="description" class="app-desc-input" placeholder="应用描述（可选）" />
       </div>
@@ -316,6 +316,14 @@ onMounted(load);
       </div>
     </div>
 
+    <el-alert
+      v-if="app?.status === 'published' && app?.hasUnpublishedChanges"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="publish-tip"
+      title="草稿有未发布修改：运行页仍显示上次发布快照，预览才显示当前草稿。要更新运行页，请点击「发布」。"
+    />
     <el-alert
       v-if="scenarioEnabled"
       type="warning"
@@ -506,7 +514,7 @@ onMounted(load);
 .app-name-input :deep(.el-input__inner) { font-size: 18px; font-weight: 700; }
 .app-desc-input { max-width: 620px; }
 .head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
-.scenario-tip { margin: 10px 0; }
+.scenario-tip, .publish-tip { margin: 10px 0; }
 .builder-body { display: flex; gap: 14px; align-items: flex-start; margin-top: 14px; }
 .pages-panel { width: 220px; flex: 0 0 220px; border: 1px solid #ebeef5; border-radius: 6px; padding: 10px; background: #fff; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 8px; }

@@ -664,6 +664,7 @@ export interface ApplicationDTO {
   createdAt: string;
   updatedAt: string;
   publishedAt?: string | null;
+  hasUnpublishedChanges?: boolean;
 }
 
 export const apps = {

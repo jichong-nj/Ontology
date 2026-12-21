@@ -51,6 +51,7 @@ async function main() {
 
     const published = await req('POST', `/api/apps/${encodeURIComponent(id)}/publish`);
     assert(published.status === 'published', 'publish should set status');
+    assert(published.hasUnpublishedChanges === false, 'after publish there should be no unpublished changes');
     assert(published.publishedDefinition?.pages?.length === 2, 'publish should snapshot definition');
     assert(published.publishedDefinition.pages[0].widgets.length === 5, 'publish snapshot should contain widgets');
 
@@ -60,6 +61,7 @@ async function main() {
     const after = await req('GET', `/api/apps/${encodeURIComponent(id)}`);
     assert(after.definition.pages[0].name === '草稿修改', 'draft changed');
     assert(after.publishedDefinition.pages[0].name === '总览', 'published snapshot must stay unchanged after draft edit');
+    assert(after.hasUnpublishedChanges === true, 'draft edit should set hasUnpublishedChanges');
 
     const list = await req('GET', '/api/apps');
     assert(Array.isArray(list) && list.some((a) => a.id === id), 'app should appear in list');

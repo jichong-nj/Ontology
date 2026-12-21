@@ -15,6 +15,7 @@ export interface ApplicationRecord {
   createdAt: string;
   updatedAt: string;
   publishedAt?: string | null;
+  hasUnpublishedChanges?: boolean;
 }
 
 export interface ApplicationInput {
@@ -40,6 +41,7 @@ function rowToApp(r: any): ApplicationRecord {
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),
     publishedAt: r.published_at ? iso(r.published_at) : null,
+    hasUnpublishedChanges: !r.published_definition || JSON.stringify(r.definition ?? {}) !== JSON.stringify(r.published_definition),
   };
 }
 
