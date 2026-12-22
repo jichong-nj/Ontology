@@ -524,12 +524,12 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.voice-stream { display: flex; align-items: center; min-width: 0; flex: 1; }
-.vs-trigger { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #606266; opacity: .78; cursor: pointer; }
+.voice-stream { display: flex; align-items: center; justify-content: flex-end; min-width: 0; flex: 1; }
+.vs-trigger { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #606266; opacity: .78; cursor: pointer; }
 .vs-trigger:hover:not(:disabled) { background: #f2f6fc; opacity: 1; }
 .vs-trigger:disabled { opacity: .35; cursor: default; }
-.vs-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; max-width: 100%; padding: 2px 4px; }
-.vs-icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 1px solid #dcdfe6; border-radius: 50%; background: transparent; color: #606266; cursor: pointer; }
+.vs-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; max-width: 100%; padding: 2px 0; }
+.vs-icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 28px; height: 28px; padding: 0; border: 1px solid #dcdfe6; border-radius: 50%; background: transparent; color: #606266; cursor: pointer; }
 .vs-icon-btn:hover:not(:disabled) { background: #f2f6fc; }
 .vs-icon-btn:disabled { opacity: .4; cursor: default; }
 .vs-stop { border-color: #e5484d; color: #e5484d; }
