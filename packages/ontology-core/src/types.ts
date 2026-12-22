@@ -622,6 +622,11 @@ export interface AIPConversation {
   id: string;
   agentId: string;
   title: string;
+  /** 较早对话的压缩摘要；为空表示尚未压缩 */
+  contextSummary?: string | null;
+  /** 摘要已覆盖到的最后一条消息 id */
+  compactedThroughMessageId?: string | null;
+  compactedAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
 }

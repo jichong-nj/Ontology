@@ -423,6 +423,9 @@ export interface AIPConversationDTO {
   id: string;
   agentId: string;
   title: string;
+  contextSummary?: string | null;
+  compactedThroughMessageId?: string | null;
+  compactedAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
 }

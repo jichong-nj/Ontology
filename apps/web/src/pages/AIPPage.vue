@@ -14,7 +14,7 @@
           @click="switchConversation(c.id)"
         >
           <div class="conv-title">{{ c.title }}</div>
-          <div class="conv-time muted">{{ fmtTime(c.updatedAt) }}</div>
+          <div class="conv-time muted">{{ fmtTime(c.updatedAt) }}<span v-if="c.compactedAt" class="conv-compacted"> · 已自动压缩</span></div>
           <el-button size="small" text class="conv-del" @click.stop="confirmDeleteConv(c)" title="删除">🗑</el-button>
         </li>
       </ul>
@@ -510,6 +510,10 @@ async function send() {
         if (ev.type === 'thought') {
           // 逐 token 累积到当前思考段落（不强制换行）
           aiMsg.curThink += ev.content;
+        } else if (ev.type === 'context_compacted') {
+          const current = conversations.value.find((c) => c.id === currentConvId.value);
+          if (current) current.compactedAt = new Date().toISOString();
+          ElMessage.info(ev.message || '对话历史较长，已自动压缩较早内容');
         } else if (ev.type === 'action') {
           // 思考被工具调用打断 → 收尾当前 think 框，再插入工具调用（保持时间顺序）
           flushThink();
@@ -719,6 +723,7 @@ onMounted(async () => {
   color: #909399;
   margin-top: 3px;
 }
+.conv-compacted { color: #67a56b; }
 .conv-del {
   position: absolute;
   top: 8px;

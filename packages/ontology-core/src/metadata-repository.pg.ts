@@ -1912,6 +1912,16 @@ export class PostgresMetadataRepository implements MetadataRepository {
     await this.pool.query(`UPDATE aip_conversation SET updated_at = now() WHERE id = $1`, [id]);
   }
 
+  /** 保存自动压缩后的较早对话摘要及其覆盖边界。 */
+  async setConversationCompaction(id: string, summary: string, throughMessageId: string | null): Promise<void> {
+    await this.pool.query(
+      `UPDATE aip_conversation
+       SET context_summary = $2, compacted_through_message_id = $3, compacted_at = now(), updated_at = now()
+       WHERE id = $1`,
+      [id, summary, throughMessageId],
+    );
+  }
+
   async deleteConversation(id: string): Promise<void> {
     await this.pool.query(`DELETE FROM aip_conversation WHERE id = $1`, [id]);
   }
@@ -2003,6 +2013,9 @@ function rowToAIPConversation(r: any): AIPConversation {
     id: r.id,
     agentId: r.agent_id,
     title: r.title,
+    contextSummary: r.context_summary ?? null,
+    compactedThroughMessageId: r.compacted_through_message_id ?? null,
+    compactedAt: r.compacted_at ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

@@ -31,7 +31,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { ListToolsRequestSchema, CallToolRequestSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { OpenAICompatibleLLM, heuristicIsReasoning } from '@ontology/ai-orchestration';
 import { voiceStatus, transcribeVoice, polishVoiceText, VOICE_LANGUAGES } from './voice';
-import type { AIPAgentConfig, AIPProvider, AIPModel } from '@ontology/ontology-core';
+import { prepareAipContext, type StoredAipMessage } from './aip-compaction';
+import type { AIPAgentConfig, AIPProvider, AIPModel, AIPConversation } from '@ontology/ontology-core';
 
 const META_URL =
   process.env.META_DATABASE_URL ||
@@ -2728,12 +2729,31 @@ app.post('/api/aip/agent/:id/stream', async (req, res) => {
     if (!message || typeof message !== 'string') {
       return res.status(400).json({ error: 'message 必填' });
     }
-    const history = Array.isArray(req.body?.history) ? req.body.history : [];
+    const clientHistory = Array.isArray(req.body?.history) ? req.body.history : [];
     const conversationId = req.body?.conversationId || null;
     // 模型选择：前端可传 modelId 覆盖默认（用户对话时切换模型）
     const wantModelId = req.body?.modelId || cfg.defaultModelId;
     const resolved = wantModelId ? await resolveActiveModel(wantModelId) : null;
     const active = resolved?.ref;
+
+    // 以数据库里的完整历史为准（前端只传最近 20 条，不能用来做自动压缩判断）。
+    // 必须在追加当前 user 消息之前读取，否则本轮问题会被误算进“较早历史”。
+    let conversationCtx: AIPConversation | null = null;
+    let storedMessages: StoredAipMessage[] = [];
+    let useStoredHistory = false;
+    if (conversationId) {
+      try {
+        conversationCtx = await repo.getConversation(conversationId);
+        if (conversationCtx) {
+          storedMessages = (await repo.listMessages(conversationId)).map((m) => ({
+            id: m.id, role: m.role, content: m.content,
+          }));
+          useStoredHistory = true;
+        }
+      } catch (e: any) {
+        console.error('[aip] 读取会话历史失败，降级使用前端历史', e.message);
+      }
+    }
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -2752,13 +2772,51 @@ app.post('/api/aip/agent/:id/stream', async (req, res) => {
     }
 
     const fullCfg = finalizeAgentConfig(cfg);
-    const trimmedHistory = trimHistory(history, {
-      contextWindow: resolved?.model?.contextWindow,
-      maxTokens: resolved?.model?.maxTokens ?? active?.maxTokens,
-      reservedTokens: estimateTokens(fullCfg.systemPrompt || '') + estimateTokens(message),
-    });
-    if (trimmedHistory.length !== history.length) {
-      console.log(`[aip] 历史裁剪(stream): ${history.length} → ${trimmedHistory.length} 条`);
+    const reservedTokens = estimateTokens(fullCfg.systemPrompt || '') + estimateTokens(message);
+    let trimmedHistory: ReturnType<typeof trimHistory>;
+    let compactedNow = false;
+    if (useStoredHistory) {
+      const summaryLLM = resolved
+        ? new OpenAICompatibleLLM({ baseURL: resolved.ref.baseUrl, apiKey: resolved.ref.apiKey || undefined, timeoutMs: 90_000 })
+        : null;
+      const prepared = await prepareAipContext({
+        messages: storedMessages,
+        summary: conversationCtx?.contextSummary,
+        throughId: conversationCtx?.compactedThroughMessageId,
+        contextWindow: resolved?.model?.contextWindow,
+        reservedTokens,
+        llm: summaryLLM,
+        modelName: resolved?.ref?.apiName,
+      });
+      compactedNow = prepared.compacted;
+      if (prepared.summary && conversationId) {
+        if (compactedNow) {
+          try {
+            await repo.setConversationCompaction(conversationId, prepared.summary, prepared.throughId);
+          } catch (e: any) {
+            console.error('[aip] 保存压缩摘要失败', e.message);
+          }
+        }
+        trimmedHistory = prepared.history;
+        if (compactedNow) {
+          console.log(`[aip] autocompact: ${storedMessages.length} 条历史 → 摘要 + 最近 ${prepared.history.length - 1} 条`);
+        }
+      } else {
+        trimmedHistory = trimHistory(prepared.history, {
+          contextWindow: resolved?.model?.contextWindow,
+          maxTokens: resolved?.model?.maxTokens ?? active?.maxTokens,
+          reservedTokens,
+        });
+      }
+    } else {
+      trimmedHistory = trimHistory(clientHistory, {
+        contextWindow: resolved?.model?.contextWindow,
+        maxTokens: resolved?.model?.maxTokens ?? active?.maxTokens,
+        reservedTokens,
+      });
+    }
+    if (trimmedHistory.length !== clientHistory.length) {
+      console.log(`[aip] 历史裁剪(stream): ${clientHistory.length} → ${trimmedHistory.length} 条`);
     }
     const agent = new AIPAgent(fullCfg, agentRuntime, active ?? undefined);
     // 客户端主动停止（关闭连接）时中止生成，避免继续消耗模型调用
@@ -2767,6 +2825,9 @@ app.post('/api/aip/agent/:id/stream', async (req, res) => {
     const send = (event: unknown) => {
       if (!clientGone && !res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
     };
+    if (compactedNow) {
+      send({ type: 'context_compacted', message: '对话历史较长，已自动压缩较早内容' });
+    }
     // 收集结构化过程（思考/工具）用于落库
     const timeline: unknown[] = [];
     let finalReply = '';

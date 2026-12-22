@@ -234,6 +234,9 @@ CREATE TABLE aip_conversation (
   id              TEXT PRIMARY KEY,                       -- 会话标识（uuid）
   agent_id        TEXT NOT NULL REFERENCES aip_agent(id) ON DELETE CASCADE,
   title           TEXT NOT NULL DEFAULT '新会话',
+  context_summary TEXT,                        -- 较早对话的压缩摘要（AIP autocompact）
+  compacted_through_message_id TEXT,           -- 摘要已覆盖到的最后一条消息 id
+  compacted_at    TIMESTAMPTZ,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
