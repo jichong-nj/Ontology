@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "scripts": {
-    "db:init": "psql \"$DATABASE_URL\" -f packages/ontology-core/sql/schema.sql && psql \"$DATABASE_URL\" -f packages/ontology-core/sql/scenario.sql && psql \"$DATABASE_URL\" -f packages/ontology-core/sql/application.sql && psql \"$DATABASE_URL\" -f packages/ontology-core/sql/aip-compaction.sql",
+    "db:init": "psql \"$DATABASE_URL\" -f packages/ontology-core/sql/schema.sql && psql \"$DATABASE_URL\" -f packages/ontology-core/sql/scenario.sql && psql \"$DATABASE_URL\" -f packages/ontology-core/sql/application.sql && psql \"$DATABASE_URL\" -f packages/ontology-core/sql/aip-compaction.sql && psql \"$DATABASE_URL\" -f packages/ontology-core/sql/aip-conversation-stats.sql",
     "test": "vitest run",
     "test:watch": "vitest",
     "qa:automation": "node scripts/qa-automation.mjs",

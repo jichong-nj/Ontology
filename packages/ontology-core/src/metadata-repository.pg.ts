@@ -1922,6 +1922,14 @@ export class PostgresMetadataRepository implements MetadataRepository {
     );
   }
 
+  /** 保存 AIP 会话累计 stats（token/速度/上下文）。 */
+  async setConversationStats(id: string, stats: Record<string, unknown>): Promise<void> {
+    await this.pool.query(
+      `UPDATE aip_conversation SET session_stats = $2, updated_at = now() WHERE id = $1`,
+      [id, JSON.stringify(stats)],
+    );
+  }
+
   async deleteConversation(id: string): Promise<void> {
     await this.pool.query(`DELETE FROM aip_conversation WHERE id = $1`, [id]);
   }
@@ -2016,9 +2024,19 @@ function rowToAIPConversation(r: any): AIPConversation {
     contextSummary: r.context_summary ?? null,
     compactedThroughMessageId: r.compacted_through_message_id ?? null,
     compactedAt: r.compacted_at ?? null,
+    sessionStats: parseAIPSessionStats(r.session_stats),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
+}
+function parseAIPSessionStats(raw: any): any {
+  if (!raw) return null;
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    try { parsed = JSON.parse(raw); } catch { return null; }
+  }
+  if (!parsed || typeof parsed !== 'object' || Object.keys(parsed).length === 0) return null;
+  return parsed;
 }
 function rowToAIPMessage(r: any): AIPMessage {
   let timeline: unknown[] = [];

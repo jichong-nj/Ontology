@@ -32,7 +32,7 @@ import { ListToolsRequestSchema, CallToolRequestSchema, ErrorCode, McpError } fr
 import { OpenAICompatibleLLM, heuristicIsReasoning } from '@ontology/ai-orchestration';
 import { voiceStatus, transcribeVoice, polishVoiceText, VOICE_LANGUAGES } from './voice';
 import { prepareAipContext, type StoredAipMessage } from './aip-compaction';
-import type { AIPAgentConfig, AIPProvider, AIPModel, AIPConversation } from '@ontology/ontology-core';
+import type { AIPAgentConfig, AIPProvider, AIPModel, AIPConversation, AIPSessionStats } from '@ontology/ontology-core';
 
 const META_URL =
   process.env.META_DATABASE_URL ||
@@ -2755,6 +2755,20 @@ app.post('/api/aip/agent/:id/stream', async (req, res) => {
       }
     }
 
+    // 会话累计观测：turns 以数据库用户消息数为准，steps/tokens 从上次累计值继续。
+    const prior = conversationCtx?.sessionStats;
+    const priorUserCount = storedMessages.filter((m) => m.role === 'user').length;
+    const sessionStats: AIPSessionStats = {
+      turns: priorUserCount + 1,
+      steps: Number(prior?.steps ?? 0),
+      inputTokens: Number(prior?.inputTokens ?? 0),
+      cachedTokens: Number(prior?.cachedTokens ?? 0),
+      outputTokens: Number(prior?.outputTokens ?? 0),
+      decodeMs: Number(prior?.decodeMs ?? 0),
+      decodeTokens: Number(prior?.decodeTokens ?? 0),
+      context: prior?.context ?? null,
+    };
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -2818,6 +2832,34 @@ app.post('/api/aip/agent/:id/stream', async (req, res) => {
     if (trimmedHistory.length !== clientHistory.length) {
       console.log(`[aip] 历史裁剪(stream): ${clientHistory.length} → ${trimmedHistory.length} 条`);
     }
+
+    // 上下文占用：system prompt + 实际可用工具定义 + 当前请求消息/历史。
+    // 这是估算值；收到供应商 usage 后用真实 prompt_tokens 校准 usedTokens。
+    if (conversationId) {
+      try {
+        const systemTokens = estimateTokens(fullCfg.systemPrompt || '');
+        const toolSpecs = buildAgentTools(agentRuntime, fullCfg).specs;
+        const toolsTokens = estimateTokens(JSON.stringify(toolSpecs));
+        const historyTokens = trimmedHistory.reduce(
+          (n, m) => n + estimateTokens(String(m.content ?? '')), 0,
+        );
+        const messageTokens = historyTokens + estimateTokens(message);
+        const usedTokens = systemTokens + toolsTokens + messageTokens;
+        const contextWindow = resolved?.model?.contextWindow ?? null;
+        sessionStats.context = {
+          usedTokens,
+          contextWindow,
+          percent: contextWindow && contextWindow > 0
+            ? Math.round((usedTokens / contextWindow) * 100)
+            : null,
+          systemTokens,
+          toolsTokens,
+          messageTokens,
+        };
+      } catch (e: any) {
+        console.warn('[aip] 上下文估算失败:', e?.message || e);
+      }
+    }
     const agent = new AIPAgent(fullCfg, agentRuntime, active ?? undefined);
     // 客户端主动停止（关闭连接）时中止生成，避免继续消耗模型调用
     let clientGone = false;
@@ -2825,6 +2867,7 @@ app.post('/api/aip/agent/:id/stream', async (req, res) => {
     const send = (event: unknown) => {
       if (!clientGone && !res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
     };
+    if (conversationId) send({ type: 'session_stats', stats: sessionStats });
     if (compactedNow) {
       send({ type: 'context_compacted', message: '对话历史较长，已自动压缩较早内容' });
     }
@@ -2836,7 +2879,26 @@ app.post('/api/aip/agent/:id/stream', async (req, res) => {
     try {
       for await (const ev of agent.runStream(message, trimmedHistory)) {
         if (clientGone) { interrupted = true; break; }
+        if ((ev as any).type === 'call') {
+          sessionStats.steps += 1;
+        } else if ((ev as any).type === 'usage') {
+          const u = (ev as any).usage;
+          sessionStats.inputTokens += Number(u?.promptTokens ?? 0);
+          sessionStats.cachedTokens += Number(u?.cachedTokens ?? 0);
+          sessionStats.outputTokens += Number(u?.completionTokens ?? 0);
+          sessionStats.decodeMs += Number((ev as any).decodeMs ?? 0);
+          sessionStats.decodeTokens += Number(u?.completionTokens ?? 0);
+          if (sessionStats.context && Number(u?.promptTokens) > 0) {
+            sessionStats.context.usedTokens = Number(u.promptTokens);
+            sessionStats.context.percent = sessionStats.context.contextWindow
+              ? Math.round((sessionStats.context.usedTokens / sessionStats.context.contextWindow) * 100)
+              : null;
+          }
+        }
         send(ev);
+        if (conversationId && ((ev as any).type === 'call' || (ev as any).type === 'usage')) {
+          send({ type: 'session_stats', stats: sessionStats });
+        }
         if (ev.type === 'thought') {
           // 把逐 token 思考合并为一个条目（落库用）
           if (firstThought) { timeline.push({ kind: 'thought', content: ev.content }); firstThought = false; }
@@ -2855,6 +2917,13 @@ app.post('/api/aip/agent/:id/stream', async (req, res) => {
     } catch (e: any) {
       interrupted = true;
       send({ type: 'error', message: e.message });
+    }
+    if (conversationId) {
+      try {
+        await repo.setConversationStats(conversationId, sessionStats as unknown as Record<string, unknown>);
+      } catch (e: any) {
+        console.error('[aip] 保存会话 stats 失败', e.message);
+      }
     }
     if (interrupted) console.warn(`[aip] 生成被中断，已生成 ${finalReply.length} 字，保存部分回答`);
     if (!clientGone && !res.writableEnded) {

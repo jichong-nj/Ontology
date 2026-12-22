@@ -237,6 +237,7 @@ CREATE TABLE aip_conversation (
   context_summary TEXT,                        -- 较早对话的压缩摘要（AIP autocompact）
   compacted_through_message_id TEXT,           -- 摘要已覆盖到的最后一条消息 id
   compacted_at    TIMESTAMPTZ,
+  session_stats   JSONB NOT NULL DEFAULT '{}'::jsonb, -- AIP 会话累计 token/速度/上下文指标
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );

@@ -16,5 +16,6 @@
 | [MCP.md](MCP.md) | MCP 接口 | Streamable HTTP · stdio 桥 · 工具组 · 鉴权 |
 | [AIP-VOICE.md](AIP-VOICE.md) | AIP 语音输入 | 本地 SenseVoice · 流式分段 · 实时字幕 · 停止后整理 |
 | [AIP-AUTOCOMPACT.md](AIP-AUTOCOMPACT.md) | AIP 自动压缩 | 长会话摘要 · 持久化 · 摘要+最近消息 |
+| [AIP-OBSERVABILITY.md](AIP-OBSERVABILITY.md) | AIP 会话观测 | 上下文占用 · 轮/步 · tok/s · 缓存命中 |
 
 > 总纲与项目说明见根目录 [../README.md](../README.md)。

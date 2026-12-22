@@ -419,6 +419,26 @@ export interface AIPAgentConfigDTO {
   version?: number;
 }
 
+export interface AIPContextStatsDTO {
+  usedTokens: number;
+  contextWindow: number | null;
+  percent: number | null;
+  systemTokens: number;
+  toolsTokens: number;
+  messageTokens: number;
+}
+
+export interface AIPSessionStatsDTO {
+  turns: number;
+  steps: number;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  decodeMs: number;
+  decodeTokens: number;
+  context?: AIPContextStatsDTO | null;
+}
+
 export interface AIPConversationDTO {
   id: string;
   agentId: string;
@@ -426,6 +446,7 @@ export interface AIPConversationDTO {
   contextSummary?: string | null;
   compactedThroughMessageId?: string | null;
   compactedAt?: string | null;
+  sessionStats?: AIPSessionStatsDTO | null;
   createdAt?: string;
   updatedAt?: string;
 }

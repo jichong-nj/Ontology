@@ -179,6 +179,36 @@
       </div>
 
       <div class="composer">
+        <div v-if="sessionStats" class="aip-stats">
+          <el-popover v-if="contextInfo" placement="top-start" :width="300" trigger="click">
+            <template #reference>
+              <button type="button" class="context-trigger" :aria-label="`上下文已用 ${contextPercent ?? 0}%`">
+                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                  <circle cx="7" cy="7" r="5.5" fill="none" stroke="#dcdfe6" stroke-width="2" />
+                  <circle
+                    cx="7" cy="7" r="5.5" fill="none" stroke="#409eff" stroke-width="2"
+                    stroke-linecap="round" :stroke-dasharray="contextRingDash" transform="rotate(-90 7 7)"
+                  />
+                </svg>
+                <span>{{ contextPercent === null ? '--' : contextPercent }}%</span>
+              </button>
+            </template>
+            <div class="ctx-panel">
+              <div class="ctx-head">
+                <span>上下文已用 {{ contextPercent === null ? '--' : contextPercent }}%</span>
+                <span class="ctx-figures">~{{ fmtTokens(contextInfo.usedTokens) }} / {{ fmtTokens(contextInfo.contextWindow ?? 0) }}</span>
+              </div>
+              <div class="ctx-bar">
+                <span v-for="seg in contextSegments" :key="seg.key" class="ctx-seg" :class="seg.cls" :style="{ width: seg.width + '%' }" />
+              </div>
+              <div class="ctx-row"><span><i class="ctx-dot seg-system" />系统提示词</span><span>~{{ fmtTokens(contextInfo.systemTokens) }}</span></div>
+              <div class="ctx-row"><span><i class="ctx-dot seg-tools" />工具定义</span><span>~{{ fmtTokens(contextInfo.toolsTokens) }}</span></div>
+              <div class="ctx-row"><span><i class="ctx-dot seg-messages" />对话消息</span><span>~{{ fmtTokens(contextInfo.messageTokens) }}</span></div>
+            </div>
+          </el-popover>
+          <span class="aip-stat-item">{{ sessionStats.turns }} 轮 {{ sessionStats.steps }} 步<template v-if="speedText"> · {{ speedText }}</template></span>
+          <span v-if="showUsageStats" class="aip-stat-item">{{ fmtTokens(totalTokens) }} tok<template v-if="cacheHitText"> · 缓存命中 {{ cacheHitText }}</template></span>
+        </div>
         <el-input
           ref="inputRef"
           v-model="input"
@@ -209,7 +239,7 @@ import { ref, reactive, onMounted, nextTick, computed } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import MarkdownIt from 'markdown-it';
 import { useRouter } from 'vue-router';
-import { aip as api, s2, AIPAgentConfigDTO, AIPConversationDTO, AIPMessageDTO, AIPModelDTO } from '../api';
+import { aip as api, s2, AIPAgentConfigDTO, AIPConversationDTO, AIPMessageDTO, AIPModelDTO, AIPSessionStatsDTO } from '../api';
 import VoiceStreamInput from '../components/VoiceStreamInput.vue';
 
 const router = useRouter();
@@ -234,6 +264,7 @@ const scrollRef = ref<HTMLElement | null>(null);
 const inputRef = ref<any>(null);
 const cfgLoading = ref(false);
 const voiceActive = ref(false);
+const sessionStats = ref<AIPSessionStatsDTO | null>(null);
 
 const TOOL_OPTIONS = [
   { value: 'functions', label: '函数' },
@@ -265,6 +296,51 @@ async function loadModels() {
   } catch {
     modelOptions.value = [];
   }
+}
+
+const contextInfo = computed(() => sessionStats.value?.context ?? null);
+const contextPercent = computed(() => contextInfo.value?.percent ?? null);
+const contextRingCircumference = 2 * Math.PI * 5.5;
+const contextRingDash = computed(() => {
+  const p = Math.max(0, Math.min(100, contextPercent.value ?? 0));
+  return `${contextRingCircumference * p / 100} ${contextRingCircumference}`;
+});
+const contextSegments = computed(() => {
+  const c = contextInfo.value;
+  if (!c) return [];
+  const total = c.systemTokens + c.toolsTokens + c.messageTokens;
+  if (total <= 0) return [];
+  const pct = Math.max(0, Math.min(100, c.percent ?? 0));
+  return [
+    { key: 'system', tokens: c.systemTokens, cls: 'seg-system' },
+    { key: 'tools', tokens: c.toolsTokens, cls: 'seg-tools' },
+    { key: 'messages', tokens: c.messageTokens, cls: 'seg-messages' },
+  ].map((row) => ({ ...row, width: (pct * row.tokens) / total })).filter((row) => row.width > 0);
+});
+const totalTokens = computed(() => (sessionStats.value?.inputTokens ?? 0) + (sessionStats.value?.outputTokens ?? 0));
+const showUsageStats = computed(() => totalTokens.value > 0);
+const cacheHitText = computed(() => {
+  const s = sessionStats.value;
+  if (!s || s.inputTokens <= 0) return '';
+  const pct = (s.cachedTokens / s.inputTokens) * 100;
+  return `${pct >= 99.95 ? 100 : Math.round(pct)}%`;
+});
+const speedText = computed(() => {
+  const s = sessionStats.value;
+  if (!s || s.decodeMs <= 0) return '';
+  return `${Math.round((s.decodeTokens / (s.decodeMs / 1000)))} tok/s`;
+});
+function fmtTokens(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  if (n >= 1_000_000) {
+    const v = n / 1_000_000;
+    return `${v >= 100 ? Math.round(v) : Math.round(v * 10) / 10}M`;
+  }
+  if (n >= 1000) {
+    const v = n / 1000;
+    return `${v >= 100 ? Math.round(v) : Math.round(v * 10) / 10}K`;
+  }
+  return String(Math.round(n));
 }
 
 async function loadAgents() {
@@ -318,6 +394,7 @@ async function loadConversations() {
 
 async function switchConversation(cid: string) {
   currentConvId.value = cid;
+  sessionStats.value = conversations.value.find((c) => c.id === cid)?.sessionStats ?? null;
   messages.value = [];
   try {
     const msgs = await api.listMessages(cid);
@@ -344,6 +421,7 @@ async function newConversation() {
     const conv = await api.createConversation(currentId.value, '新会话');
     conversations.value.unshift(conv);
     currentConvId.value = conv.id;
+    sessionStats.value = null;
     messages.value = [];
   } catch (e: any) {
     ElMessage.error(e?.message || '新建会话失败');
@@ -514,6 +592,10 @@ async function send() {
           const current = conversations.value.find((c) => c.id === currentConvId.value);
           if (current) current.compactedAt = new Date().toISOString();
           ElMessage.info(ev.message || '对话历史较长，已自动压缩较早内容');
+        } else if (ev.type === 'session_stats') {
+          sessionStats.value = ev.stats as AIPSessionStatsDTO;
+          const current = conversations.value.find((c) => c.id === currentConvId.value);
+          if (current) current.sessionStats = sessionStats.value;
         } else if (ev.type === 'action') {
           // 思考被工具调用打断 → 收尾当前 think 框，再插入工具调用（保持时间顺序）
           flushThink();
@@ -845,6 +927,50 @@ onMounted(async () => {
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
 .composer { margin-top: 10px; }
+.aip-stats {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 28px;
+  padding: 3px 10px;
+  margin-bottom: 6px;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  background: #fafafa;
+  color: #909399;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.aip-stat-item { white-space: nowrap; }
+.context-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #606266;
+  font: inherit;
+  cursor: pointer;
+}
+.context-trigger:hover { color: #409eff; }
+.ctx-panel { font-size: 12px; color: #606266; }
+.ctx-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.ctx-figures { color: #909399; }
+.ctx-bar {
+  display: flex;
+  height: 5px;
+  margin: 8px 0 10px;
+  border-radius: 3px;
+  background: #ebeef5;
+  overflow: hidden;
+}
+.ctx-seg { display: block; height: 100%; flex: 0 0 auto; }
+.ctx-seg.seg-system, .ctx-dot.seg-system { background: #a99af0; }
+.ctx-seg.seg-tools, .ctx-dot.seg-tools { background: #7f9df5; }
+.ctx-seg.seg-messages, .ctx-dot.seg-messages { background: #4a9be8; }
+.ctx-row { display: flex; align-items: center; justify-content: space-between; padding: 3px 0; color: #606266; }
+.ctx-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 2px; vertical-align: middle; }
 .composer-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
 .muted { color: #909399; }
 .small { font-size: 12px; }

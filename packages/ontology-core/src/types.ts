@@ -618,6 +618,34 @@ export interface ProbeModelItem {
 
 // ---------- AIP 会话管理（无 memory：仅持久化多轮对话历史） ----------
 // 会话：归属某个 Agent
+export interface AIPContextStats {
+  usedTokens: number;
+  contextWindow: number | null;
+  percent: number | null;
+  systemTokens: number;
+  toolsTokens: number;
+  messageTokens: number;
+}
+
+export interface AIPSessionStats {
+  /** 用户轮数 */
+  turns: number;
+  /** 模型调用步数 */
+  steps: number;
+  /** prompt token 总数（含缓存命中的部分） */
+  inputTokens: number;
+  /** prompt 中命中缓存的 token 数 */
+  cachedTokens: number;
+  /** 模型输出 token 数 */
+  outputTokens: number;
+  /** 解码耗时总和 */
+  decodeMs: number;
+  /** 用于计算 tok/s 的输出 token 总数 */
+  decodeTokens: number;
+  /** 最近一次请求的上下文占用与构成 */
+  context?: AIPContextStats | null;
+}
+
 export interface AIPConversation {
   id: string;
   agentId: string;
@@ -627,6 +655,8 @@ export interface AIPConversation {
   /** 摘要已覆盖到的最后一条消息 id */
   compactedThroughMessageId?: string | null;
   compactedAt?: string | null;
+  /** 会话累计 token/速度/上下文观测 */
+  sessionStats?: AIPSessionStats | null;
   createdAt?: string;
   updatedAt?: string;
 }

@@ -35,11 +35,59 @@ export interface LLMRequest {
   toolChoice?: 'auto' | 'none' | { type: 'function'; function: { name: string } };
 }
 
+export interface LLMUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  /** prompt 中命中前缀缓存的 token 数（OpenAI/DeepSeek 兼容字段归一化） */
+  cachedTokens?: number;
+  /** 推理模型输出的 reasoning token 数（若供应商提供） */
+  reasoningTokens?: number;
+}
+
 export interface LLMResponse {
   content: string | null;
   reasoningContent?: string; // 思维链/推理内容（qwen3.6 等推理模型）
   finishReason?: string | null; // 模型停止原因：stop / length / content_filter 等
+  usage?: LLMUsage;
   toolCalls: ToolCall[];
+}
+
+// 不同 OpenAI 兼容供应商的 usage 字段不完全一致：DeepSeek 用
+// prompt_cache_hit_tokens，OpenAI 用 prompt_tokens_details.cached_tokens，
+// Anthropic 风格用 cache_read_input_tokens。这里统一成内部结构。
+function normalizeUsage(raw: any): LLMUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const promptTokens = Number(
+    raw.prompt_tokens ?? raw.input_tokens ?? raw.promptTokens ?? 0,
+  );
+  const completionTokens = Number(
+    raw.completion_tokens ?? raw.output_tokens ?? raw.completionTokens ?? 0,
+  );
+  if (!Number.isFinite(promptTokens) || !Number.isFinite(completionTokens)) return undefined;
+  const totalRaw = Number(raw.total_tokens ?? raw.totalTokens ?? NaN);
+  const totalTokens = Number.isFinite(totalRaw)
+    ? totalRaw
+    : promptTokens + completionTokens;
+  const cachedRaw =
+    raw.prompt_tokens_details?.cached_tokens ??
+    raw.prompt_cache_hit_tokens ??
+    raw.cache_read_input_tokens ??
+    raw.cached_tokens ??
+    0;
+  const cachedTokens = Number(cachedRaw);
+  const reasoningRaw =
+    raw.completion_tokens_details?.reasoning_tokens ??
+    raw.reasoning_tokens ??
+    0;
+  const reasoningTokens = Number(reasoningRaw);
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens,
+    cachedTokens: Number.isFinite(cachedTokens) ? cachedTokens : 0,
+    reasoningTokens: Number.isFinite(reasoningTokens) ? reasoningTokens : undefined,
+  };
 }
 
 export interface LLMClientOptions {
@@ -109,6 +157,7 @@ export class OpenAICompatibleLLM {
       content: msg.content ?? null,
       reasoningContent: (msg as any).reasoning_content ?? undefined,
       finishReason: choice.finish_reason ?? null,
+      usage: normalizeUsage(data.usage),
       toolCalls: (msg.tool_calls ?? []).map((tc: any) => ({
         id: tc.id,
         type: 'function',
@@ -126,6 +175,7 @@ export class OpenAICompatibleLLM {
     delta: { content: string; reasoningContent: string };
     finished: boolean;
     toolCalls: ToolCall[];
+    usage?: LLMUsage;
   }> {
     const body: Record<string, unknown> = {
       model: req.model,
@@ -137,7 +187,7 @@ export class OpenAICompatibleLLM {
       }),
       temperature: req.temperature,
       stream: true,
-      stream_options: { include_usage: false },
+      stream_options: { include_usage: true },
     };
     if (req.maxTokens != null) body.max_tokens = req.maxTokens;
     if (req.tools && req.tools.length > 0) {
@@ -176,6 +226,7 @@ export class OpenAICompatibleLLM {
     let buf = '';
     let fullReasoning = '';
     let fullContent = '';
+    let streamUsage: LLMUsage | undefined;
     const toolAcc: Record<number, { id?: string; name?: string; args: string }> = {};
 
     while (true) {
@@ -191,6 +242,7 @@ export class OpenAICompatibleLLM {
         if (data === '[DONE]') continue;
         let json: any;
         try { json = JSON.parse(data); } catch { continue; }
+        if (json.usage) streamUsage = normalizeUsage(json.usage) ?? streamUsage;
         const d = json.choices?.[0]?.delta ?? {};
         const rc: string = d.reasoning_content ?? '';
         const c: string = d.content ?? '';
@@ -224,6 +276,7 @@ export class OpenAICompatibleLLM {
       delta: { content: '', reasoningContent: '' },
       finished: true,
       toolCalls,
+      usage: streamUsage,
     };
   }
 

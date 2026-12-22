@@ -2,7 +2,7 @@
 // 设计：一个 Agent 通过 function-calling 承载本体的全部能力（函数/动作/规则/探索/告警）。
 // 与具体 HTTP 解耦：由 server 注入 Runtime（进程内直接调用 repo / sandbox / 调度器 / pool）。
 
-import { OpenAICompatibleLLM, type ChatMessage, type ToolSpec, type ToolCall } from './llm-gateway';
+import { OpenAICompatibleLLM, type ChatMessage, type ToolSpec, type ToolCall, type LLMUsage } from './llm-gateway';
 import { parseXmlToolCalls, stripToolCallXml } from './xml-tool-calls';
 import type { AIPAgentConfig } from '@ontology/ontology-core';
 
@@ -118,6 +118,7 @@ export interface AgentRunResult {
 export type AgentEvent =
   | { type: 'call'; step: number; model: string }          // 即将向某模型发起第 step 次调用
   | { type: 'call_status'; step: number; ok: boolean; message?: string } // 该次调用成功/失败
+  | { type: 'usage'; step: number; usage: LLMUsage; elapsedMs: number; ttftMs: number | null; decodeMs: number | null } // 单次模型调用 token/耗时
   | { type: 'thought'; content: string; collapsed?: boolean } // 思考/思维链（可折叠查看）
   | { type: 'reply_chunk'; content: string }               // 最终答复的增量片段（流式）
   | { type: 'action'; id: string; step: number; tool: string; args: unknown } // 即将调用工具
@@ -1218,6 +1219,9 @@ export class AIPAgent {
       yield { type: 'call', step, model: modelName };
       let resp;
       let gotReplyChunk = false;
+      const callStartedAt = Date.now();
+      let firstTokenAt: number | null = null;
+      let callUsage: LLMUsage | undefined;
       try {
         // 第一次流式：用于探测工具调用 + 流式输出思考/推理
         let accThought = '';
@@ -1233,12 +1237,14 @@ export class AIPAgent {
           tools,
         })) {
           if (chunk.delta.reasoningContent) {
+            if (firstTokenAt === null) firstTokenAt = Date.now();
             accThought += chunk.delta.reasoningContent;
             if (accThought.trim()) {
               yield { type: 'thought', content: chunk.delta.reasoningContent, collapsed: true };
             }
           }
           if (chunk.delta.content) {
+            if (firstTokenAt === null) firstTokenAt = Date.now();
             contentBuf += chunk.delta.content;
             const xmlIdx = contentBuf.indexOf('<tool_call');
             const safeEnd = xmlIdx >= 0 ? xmlIdx : Math.max(emittedLen, contentBuf.length - HOLDBACK);
@@ -1253,6 +1259,7 @@ export class AIPAgent {
           }
           if (chunk.finished) {
             toolCalls = chunk.toolCalls;
+            callUsage = chunk.usage;
           }
         }
         // XML 兜底：部分本地模型把 tool_call 当文本输出；剥离并转成真实工具调用
@@ -1283,6 +1290,17 @@ export class AIPAgent {
           toolCalls: parsedCalls,
         };
         yield { type: 'call_status', step, ok: true };
+        if (callUsage) {
+          const endedAt = Date.now();
+          yield {
+            type: 'usage',
+            step,
+            usage: callUsage,
+            elapsedMs: endedAt - callStartedAt,
+            ttftMs: firstTokenAt === null ? null : firstTokenAt - callStartedAt,
+            decodeMs: firstTokenAt === null ? null : endedAt - firstTokenAt,
+          };
+        }
       } catch (e: any) {
         yield { type: 'call_status', step, ok: false, message: e.message };
         yield { type: 'error', message: `调用模型失败：${e.message}` };
@@ -1333,6 +1351,9 @@ export class AIPAgent {
     // 达到步数上限：强制让模型总结（流式）
     yield { type: 'call', step: this.cfg.maxSteps, model: this.currentModelName() };
     let finalText = '';
+    const finalStartedAt = Date.now();
+    let finalFirstTokenAt: number | null = null;
+    let finalUsage: LLMUsage | undefined;
     try {
       for await (const chunk of this.llm.chatStream({
         model: this.currentModelName(),
@@ -1342,11 +1363,24 @@ export class AIPAgent {
         tools: [],
       })) {
         if (chunk.delta.content) {
+          if (finalFirstTokenAt === null) finalFirstTokenAt = Date.now();
           finalText += chunk.delta.content;
           yield { type: 'reply_chunk', content: chunk.delta.content };
         }
+        if (chunk.finished) finalUsage = chunk.usage;
       }
       yield { type: 'call_status', step: this.cfg.maxSteps, ok: true };
+      if (finalUsage) {
+        const endedAt = Date.now();
+        yield {
+          type: 'usage',
+          step: this.cfg.maxSteps,
+          usage: finalUsage,
+          elapsedMs: endedAt - finalStartedAt,
+          ttftMs: finalFirstTokenAt === null ? null : finalFirstTokenAt - finalStartedAt,
+          decodeMs: finalFirstTokenAt === null ? null : endedAt - finalFirstTokenAt,
+        };
+      }
     } catch (e: any) {
       yield { type: 'call_status', step: this.cfg.maxSteps, ok: false, message: e.message };
       finalText = '(已达到最大步数，未能总结)';
