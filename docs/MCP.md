@@ -2,7 +2,7 @@
 
 把系统内智能体的工具集通过 **MCP（Model Context Protocol）** 暴露给外部客户端；工具与内置智能体**同一套实现**。
 
-> 当前实现（2026-12）：默认暴露 **37 个工具**，启用 `sql` 工具组后为 **38 个工具**。  
+> 当前实现（2026-12）：默认暴露 **41 个工具**，启用 `sql` 工具组后为 **42 个工具**。
 > 本文件描述 `apps/server` 的实际行为；如与旧版截图或旧文档冲突，以本文件为准。
 
 ## 端点
@@ -42,9 +42,9 @@ MCP_URL=http://127.0.0.1:4000/mcp MCP_TOKEN=xxx node mcp-stdio.mjs
 | `explore` | 对象类型、实例、关系、聚合、直方图 |
 | `alerts` | 查询 Alert 对象 |
 | `sql` | 受限 NL2SQL（只读 SELECT + 表白名单）；**默认关闭** |
-| `modeling` | 数据源探测、对象/关系类型、函数、Action、规则、派生属性等 |
+| `modeling` | 数据源探测、对象/关系类型、函数、Action、规则、派生属性、值类型创建/更新等 |
 | `delete` | 删除对象类型/关系/动作/规则/值类型/共享属性/工作流 |
-| `shared_properties` | 列出共享属性 |
+| `shared_properties` | 列出、创建、更新共享属性 |
 | `workflows` | 列出工作流 |
 
 默认值：
@@ -53,7 +53,7 @@ MCP_URL=http://127.0.0.1:4000/mcp MCP_TOKEN=xxx node mcp-stdio.mjs
 functions, actions, rules, explore, alerts, modeling, delete, shared_properties, workflows
 ```
 
-因此默认是 **37 个唯一工具**；加入 `sql` 后是 **38 个唯一工具**。
+因此默认是 **41 个唯一工具**；加入 `sql` 后是 **42 个唯一工具**。
 
 可用环境变量覆盖：
 

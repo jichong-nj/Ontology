@@ -1997,7 +1997,10 @@ const agentRuntime: AgentRuntime = {
       }
     }
     if (p.valueType && !(await repo.getValueType(String(p.valueType)))) {
-      throw new Error(`值类型不存在: ${p.valueType}（请先在 Value Types 建好，或改用 allowedValues 直接写枚举）`);
+      throw new Error(`值类型不存在: ${p.valueType}（请先用 create_value_type 创建，或改用 allowedValues 直接写枚举）`);
+    }
+    if (p.sharedRef && !(await repo.getSharedProperty(String(p.sharedRef)))) {
+      throw new Error(`共享属性不存在: ${p.sharedRef}（请先用 create_shared_property 创建）`);
     }
     const props = ot.properties.filter((x) => x.apiName !== p.apiName);
     props.push(p);
@@ -2066,6 +2069,49 @@ const agentRuntime: AgentRuntime = {
     return { ok: true, apiName: def.apiName, trigger: trig, enabled: def.enabled ?? true };
   },
   listValueTypes: async () => repo.listValueTypes(),
+  createValueType: async (def: any) => {
+    if (!def?.apiName || !/^[A-Za-z][A-Za-z0-9_]*$/.test(def.apiName)) {
+      throw new Error('值类型 apiName 必填（字母开头，仅字母数字下划线）');
+    }
+    if (!def.displayName || !def.baseType) throw new Error('值类型 displayName / baseType 必填');
+    if (await repo.getValueType(def.apiName)) throw new Error(`值类型已存在: ${def.apiName}`);
+    await repo.createValueType({
+      apiName: def.apiName, displayName: def.displayName, baseType: def.baseType,
+      description: def.description, allowedValues: def.allowedValues, constraint: def.constraint,
+      failureMessage: def.failureMessage, example: def.example, version: 1,
+    } as any);
+    return { ok: true, apiName: def.apiName, created: true };
+  },
+  updateValueType: async (apiName: string, patch: Record<string, unknown>) => {
+    if (!(await repo.getValueType(apiName))) throw new Error(`值类型不存在: ${apiName}`);
+    await repo.updateValueType(apiName, patch as any);
+    return { ok: true, apiName, updated: true };
+  },
+  createSharedProperty: async (def: any) => {
+    if (!def?.apiName || !def?.displayName || !def?.type) {
+      throw new Error('共享属性 apiName / displayName / type 必填');
+    }
+    if (await repo.getSharedProperty(def.apiName)) throw new Error(`共享属性已存在: ${def.apiName}`);
+    if (def.valueType && !(await repo.getValueType(String(def.valueType)))) {
+      throw new Error(`值类型不存在: ${def.valueType}`);
+    }
+    await repo.createSharedProperty({
+      apiName: def.apiName, displayName: def.displayName, type: def.type,
+      description: def.description, valueType: def.valueType,
+      allowedValues: def.allowedValues, unit: def.unit, format: def.format,
+      defaultValue: def.defaultValue, version: 1,
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    } as any);
+    return { ok: true, apiName: def.apiName, created: true };
+  },
+  updateSharedProperty: async (apiName: string, patch: Record<string, unknown>) => {
+    if (!(await repo.getSharedProperty(apiName))) throw new Error(`共享属性不存在: ${apiName}`);
+    if (patch?.valueType && !(await repo.getValueType(String(patch.valueType)))) {
+      throw new Error(`值类型不存在: ${patch.valueType}`);
+    }
+    await repo.updateSharedProperty(apiName, patch as any);
+    return { ok: true, apiName, updated: true };
+  },
 // 删除平台生成型对象的实例（级联关系边）
   deleteInstance: async (objectType: string, objectRid: string) => {
     const ot = await repo.getObjectType(objectType);
@@ -3430,7 +3476,9 @@ const MODELING_PROMPT = `
   按 apiName 合并（只覆盖传入字段）。派生属性请写 derivation：
   function 模式={kind:'function',function,args?,resultNote}；linkAggregation={kind:'linkAggregation',linkType,direction,targetProperty,aggregation,resultNote}。
   派生属性只读，不能被 writeObjectPatch 覆盖。valueType 必须引用已存在的值类型（先用 list_value_types 查看）；
-  不存在时直接用 allowedValues 写枚举，**不要编造** 「ForeignKey:xxx」「OrgType」这类未创建的值类型名。
+  需要跨对象复用的公共定义时，先用 create_value_type 创建值类型；不要编造未创建的值类型名。
+  共享属性先用 list_shared_properties 查看；需要时用 create_shared_property 创建，再在属性上用 sharedRef 引用。
+  只有单对象临时枚举才直接用 allowedValues。
 - 写入后用 inspect_object_type 复核属性字段（它返回完整定义，含 description/allowedValues/valueType）；
   若复查看不到，说明没落库，不要对用户声称"已补齐"。
 

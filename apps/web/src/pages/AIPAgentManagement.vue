@@ -58,7 +58,7 @@
             <el-checkbox value="explore">探索</el-checkbox>
             <el-checkbox value="alerts">告警</el-checkbox>
             <el-checkbox value="sql">受限 SQL</el-checkbox>
-            <el-checkbox value="modeling">数据源建模</el-checkbox>
+            <el-checkbox value="modeling">数据源建模 / 值类型</el-checkbox>
             <el-checkbox value="delete">删除操作</el-checkbox>
             <el-checkbox value="shared_properties">共享属性</el-checkbox>
             <el-checkbox value="workflows">工作流</el-checkbox>

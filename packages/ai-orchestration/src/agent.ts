@@ -88,9 +88,21 @@ export interface AgentRuntime {
   deleteWorkflow(apiName: string): Promise<unknown>;
   // 共享属性管理
   listSharedProperties(): Promise<unknown>;
+  createSharedProperty(def: {
+    apiName: string; displayName: string; type: string;
+    description?: string; valueType?: string; allowedValues?: unknown;
+    unit?: string; format?: string; defaultValue?: unknown;
+  }): Promise<unknown>;
+  updateSharedProperty(apiName: string, patch: Record<string, unknown>): Promise<unknown>;
   // 工作流管理
   listWorkflows(): Promise<unknown>;
   listValueTypes(): Promise<unknown>;
+  createValueType(def: {
+    apiName: string; displayName: string; baseType: string;
+    description?: string; allowedValues?: unknown; constraint?: unknown;
+    failureMessage?: string; example?: string;
+  }): Promise<unknown>;
+  updateValueType(apiName: string, patch: Record<string, unknown>): Promise<unknown>;
   // 自动化：创建动作（effect 指向已注册函数）与规则（触发 + 条件函数 + 动作）
   createAction(def: {
     apiName: string; displayName: string; description?: string; effectFunction: string;
@@ -135,11 +147,11 @@ const TOOL_GROUPS: Record<string, string[]> = {
   // 受限 NL2SQL：LLM 生成只读 SELECT，在 S1 源库白名单表内执行（不回写源）
   sql: ['run_sql'],
   // 数据源建模：列出数据源 / 读取源表结构与样例 / 创建对象类型与关系类型
-  modeling: ['list_source_connections', 'list_source_tables', 'inspect_source_table', 'list_link_types', 'inspect_object_type', 'create_object_type', 'create_link_type', 'list_functions', 'create_function', 'delete_function', 'add_object_type_property', 'compute_derived', 'invoke_function', 'create_action', 'create_rule', 'delete_instance', 'list_value_types'],
+  modeling: ['list_source_connections', 'list_source_tables', 'inspect_source_table', 'list_link_types', 'inspect_object_type', 'create_object_type', 'create_link_type', 'list_functions', 'create_function', 'delete_function', 'add_object_type_property', 'compute_derived', 'invoke_function', 'create_action', 'create_rule', 'delete_instance', 'list_value_types', 'create_value_type', 'update_value_type'],
   // 删除操作：删除对象类型/关系类型/动作/规则/值类型/共享属性/工作流
   delete: ['delete_object_type', 'delete_link_type', 'delete_action', 'delete_rule', 'delete_value_type', 'delete_shared_property', 'delete_workflow'],
   // 共享属性管理：列出共享属性
-  shared_properties: ['list_shared_properties'],
+  shared_properties: ['list_shared_properties', 'create_shared_property', 'update_shared_property'],
   // 工作流管理：列出工作流
   workflows: ['list_workflows'],
 };
@@ -568,6 +580,66 @@ function allToolSpecs(): ToolSpec[] {
     {
       type: 'function',
       function: {
+        name: 'create_value_type',
+        description:
+          '创建一个值类型（Value Type）公共定义，供对象属性或共享属性通过 valueType 引用。' +
+          '写操作；创建前先用 list_value_types 避免重名。例如 Gender/性别/string/男生女。',
+        parameters: {
+          type: 'object',
+          properties: {
+            apiName: { type: 'string', description: '字母开头，仅字母数字下划线' },
+            displayName: { type: 'string' },
+            baseType: { type: 'string', enum: ['string', 'integer', 'float', 'boolean', 'date', 'timestamp', 'geopoint', 'array', 'object'] },
+            description: { type: 'string', description: '公共定义的语义说明' },
+            allowedValues: { type: 'array', description: '枚举取值：[{value,label,description}]', items: { type: 'object' } },
+            constraint: {
+              type: 'object',
+              description: '范围约束 {kind:"range",min?,max?} 或正则 {kind:"regex",pattern}',
+              properties: {
+                kind: { type: 'string', enum: ['range', 'regex'] },
+                min: { type: 'number' },
+                max: { type: 'number' },
+                pattern: { type: 'string' },
+              },
+              required: ['kind'],
+            },
+            failureMessage: { type: 'string' },
+            example: { type: 'string' },
+          },
+          required: ['apiName', 'displayName', 'baseType'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'update_value_type',
+        description: '更新已存在的值类型（Value Type）公共定义；引用它的属性会在未覆盖时同步元数据。写操作。',
+        parameters: {
+          type: 'object',
+          properties: {
+            apiName: { type: 'string', description: '要更新的值类型 apiName' },
+            patch: {
+              type: 'object',
+              description: '要更新的字段：displayName/baseType/description/allowedValues/constraint/failureMessage/example',
+              properties: {
+                displayName: { type: 'string' },
+                baseType: { type: 'string', enum: ['string', 'integer', 'float', 'boolean', 'date', 'timestamp', 'geopoint', 'array', 'object'] },
+                description: { type: 'string' },
+                allowedValues: { type: 'array', items: { type: 'object' } },
+                constraint: { type: 'object' },
+                failureMessage: { type: 'string' },
+                example: { type: 'string' },
+              },
+            },
+          },
+          required: ['apiName', 'patch'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
         name: 'add_object_type_property',
         description:
           '给已存在的对象类型新增/更新一个属性（按 apiName 覆盖）。可创建派生属性：' +
@@ -581,8 +653,8 @@ function allToolSpecs(): ToolSpec[] {
               type: 'object',
               description:
                 '属性定义（按 apiName 合并，只覆盖传入字段）：{apiName, displayName, type, required, derived, reducerFn, ' +
-                'description, allowedValues, valueType, unit, format, defaultValue}。' +
-                '枚举字段用 allowedValues 或已存在的 valueType；不要编造 valueType 名称。',
+                'description, allowedValues, valueType, sharedRef, unit, format, defaultValue}。' +
+                '枚举字段用 allowedValues 或已存在的 valueType；不要编造 valueType 名称；引用共享属性时用 sharedRef。',
               properties: {
                 apiName: { type: 'string' },
                 displayName: { type: 'string' },
@@ -597,6 +669,7 @@ function allToolSpecs(): ToolSpec[] {
                   items: { type: 'object' },
                 },
                 valueType: { type: 'string', description: '已存在的值类型 apiName（用 list_value_types 查看）' },
+                sharedRef: { type: 'string', description: '引用的共享属性 apiName（先用 list_shared_properties 查看）；属性 apiName 应与共享属性一致' },
                 unit: { type: 'string', description: '单位，如 小时/元' },
                 format: { type: 'string', description: '展示格式，如 date/percent/currency' },
                 defaultValue: { description: '同步时缺失值的默认填充' },
@@ -905,9 +978,60 @@ function allToolSpecs(): ToolSpec[] {
       function: {
         name: 'list_shared_properties',
         description:
-          '列出所有共享属性（Shared Properties）。返回共享属性的 apiName、显示名、基础类型、描述等信息。' +
-          '用于在删除共享属性前查看现有清单。',
+          '列出所有共享属性（Shared Properties）。返回共享属性的 apiName、显示名、基础类型、描述等信息。',
         parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_shared_property',
+        description:
+          '创建一个共享属性（Shared Property）公共定义。写操作；创建前先用 list_shared_properties 避免重名。' +
+          '之后可在对象类型上通过 add_object_type_property 的 sharedRef 引用。',
+        parameters: {
+          type: 'object',
+          properties: {
+            apiName: { type: 'string' },
+            displayName: { type: 'string' },
+            type: { type: 'string', enum: ['string', 'integer', 'float', 'boolean', 'date', 'timestamp', 'geopoint', 'array', 'object'] },
+            description: { type: 'string' },
+            valueType: { type: 'string', description: '可选；引用的值类型 apiName（需已存在）' },
+            allowedValues: { type: 'array', items: { type: 'object' } },
+            unit: { type: 'string' },
+            format: { type: 'string' },
+            defaultValue: { description: '缺失值默认填充' },
+          },
+          required: ['apiName', 'displayName', 'type'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'update_shared_property',
+        description: '更新已存在的共享属性（Shared Property）；未覆盖的引用方会自动同步显示名/类型/描述等元数据。写操作。',
+        parameters: {
+          type: 'object',
+          properties: {
+            apiName: { type: 'string', description: '要更新的共享属性 apiName' },
+            patch: {
+              type: 'object',
+              description: '要更新的字段：displayName/type/description/valueType/allowedValues/unit/format/defaultValue',
+              properties: {
+                displayName: { type: 'string' },
+                type: { type: 'string' },
+                description: { type: 'string' },
+                valueType: { type: 'string' },
+                allowedValues: { type: 'array', items: { type: 'object' } },
+                unit: { type: 'string' },
+                format: { type: 'string' },
+                defaultValue: {},
+              },
+            },
+          },
+          required: ['apiName', 'patch'],
+        },
       },
     },
     {
@@ -1014,6 +1138,12 @@ function buildToolMap(rt: AgentRuntime, cfg: AIPAgentConfig) {
     delete_function: async (a: any) => rt.deleteFunction(a.apiName),
     add_object_type_property: async (a: any) => rt.upsertObjectTypeProperty(a.apiName, a.property),
     list_value_types: async () => rt.listValueTypes(),
+    create_value_type: async (a: any) => rt.createValueType({
+      apiName: a.apiName, displayName: a.displayName, baseType: a.baseType,
+      description: a.description, allowedValues: a.allowedValues, constraint: a.constraint,
+      failureMessage: a.failureMessage, example: a.example,
+    }),
+    update_value_type: async (a: any) => rt.updateValueType(a.apiName, a.patch ?? {}),
     compute_derived: async (a: any) => rt.computeDerived(a.objectType, a.property, a.rid),
     delete_instance: async (a: any) => {
       const err = deny(a.objectType);
@@ -1042,6 +1172,12 @@ function buildToolMap(rt: AgentRuntime, cfg: AIPAgentConfig) {
     delete_workflow: async (a: any) => rt.deleteWorkflow(a.apiName),
     // 共享属性管理
     list_shared_properties: async () => rt.listSharedProperties(),
+    create_shared_property: async (a: any) => rt.createSharedProperty({
+      apiName: a.apiName, displayName: a.displayName, type: a.type, description: a.description,
+      valueType: a.valueType, allowedValues: a.allowedValues, unit: a.unit, format: a.format,
+      defaultValue: a.defaultValue,
+    }),
+    update_shared_property: async (a: any) => rt.updateSharedProperty(a.apiName, a.patch ?? {}),
     // 工作流管理
     list_workflows: async () => rt.listWorkflows(),
   } as Record<string, (args: any) => Promise<unknown>>;
