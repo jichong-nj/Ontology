@@ -15,6 +15,9 @@
         <div class="agent-name">{{ a.displayName }}</div>
         <div class="agent-id">{{ a.id }}</div>
         <div class="agent-tools muted small">
+          模型：{{ modelLabel(a.defaultModelId) }}
+        </div>
+        <div class="agent-tools muted small">
           能力：{{ (a.enabledTools ?? []).join(' / ') || '无' }}
         </div>
         <el-button
@@ -40,7 +43,7 @@
           <el-input v-model="form.systemPrompt" type="textarea" :rows="4" />
         </el-form-item>
         <el-form-item label="默认模型">
-          <el-select v-model="form.defaultModelId" filterable placeholder="选择模型" @visible-change="(v:boolean)=>v&&loadModels()">
+          <el-select v-model="form.defaultModelId" filterable placeholder="选择模型" @change="onDefaultModelChange" @visible-change="(v:boolean)=>v&&loadModels()">
             <el-option v-for="m in models" :key="m.id" :label="m.displayName" :value="m.id" />
           </el-select>
         </el-form-item>
@@ -148,6 +151,16 @@ async function openNewAgent() {
     maxSteps: 6,
   };
   configVisible.value = true;
+}
+
+function modelLabel(id?: string): string {
+  if (!id) return '未配置';
+  return models.value.find((m) => m.id === id)?.displayName || id;
+}
+function onDefaultModelChange(id: string) {
+  if (!id) return;
+  const scope = form.value.modelScope ?? [];
+  if (!scope.includes(id)) form.value.modelScope = [...scope, id];
 }
 
 function openConfig(a: AIPAgentConfigDTO) {

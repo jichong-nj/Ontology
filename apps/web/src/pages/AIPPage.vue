@@ -36,6 +36,9 @@
             <el-option v-for="a in agents" :key="a.id" :label="a.displayName + '（' + a.id + '）'" :value="a.id" />
           </el-select>
           <span class="muted">（{{ currentId }}）</span>
+          <el-tag size="small" type="info" class="model-tag" :title="currentConfig?.defaultModelId || '当前 Agent 未配置默认模型'">
+            当前模型：{{ currentModelLabel }}
+          </el-tag>
           <span v-if="enabledToolLabels.length" class="tool-tags">
             <el-tag v-for="l in enabledToolLabels" :key="l" size="small" class="tool-tag">{{ l }}</el-tag>
           </span>
@@ -206,7 +209,7 @@ import { ref, reactive, onMounted, nextTick, computed } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import MarkdownIt from 'markdown-it';
 import { useRouter } from 'vue-router';
-import { aip as api, s2, AIPAgentConfigDTO, AIPConversationDTO, AIPMessageDTO } from '../api';
+import { aip as api, s2, AIPAgentConfigDTO, AIPConversationDTO, AIPMessageDTO, AIPModelDTO } from '../api';
 import VoiceStreamInput from '../components/VoiceStreamInput.vue';
 
 const router = useRouter();
@@ -219,6 +222,7 @@ const CONFIG_ID = 'default';
 const currentId = ref(CONFIG_ID);
 const agents = ref<AIPAgentConfigDTO[]>([]);
 const currentConfig = ref<AIPAgentConfigDTO | null>(null);
+const modelOptions = ref<AIPModelDTO[]>([]);
 const conversations = ref<AIPConversationDTO[]>([]);
 const currentConvId = ref<string | null>(null);
 
@@ -249,6 +253,19 @@ const quickPrompts = [
 const enabledToolLabels = computed(() =>
   (currentConfig.value?.enabledTools ?? []).map((t) => TOOL_OPTIONS.find((o) => o.value === t)?.label ?? t),
 );
+const currentModelLabel = computed(() => {
+  const id = currentConfig.value?.defaultModelId;
+  if (!id) return '未配置';
+  return modelOptions.value.find((m) => m.id === id)?.displayName || id;
+});
+
+async function loadModels() {
+  try {
+    modelOptions.value = await api.listModels();
+  } catch {
+    modelOptions.value = [];
+  }
+}
 
 async function loadAgents() {
   agents.value = await api.listAgents();
@@ -267,6 +284,7 @@ async function loadConfig() {
   cfgLoading.value = true;
   try {
     currentConfig.value = await api.getConfig(currentId.value);
+    await loadModels();
   } catch {
     currentConfig.value = null;
   } finally {
@@ -639,7 +657,7 @@ function thinkIndex(timeline: any[] | undefined, cur: number): number {
 
 onMounted(async () => {
   try {
-    await loadAgents();
+    await Promise.all([loadAgents(), loadModels()]);
   } catch {
     agents.value = [];
   }

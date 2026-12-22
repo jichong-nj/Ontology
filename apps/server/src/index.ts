@@ -2522,8 +2522,12 @@ app.put('/api/aip/agents/:id', async (req, res) => {
       maxSteps: body.maxSteps ?? existing?.maxSteps ?? 6,
       version: existing?.version,
     };
-    if (cfg.modelScope.length && !cfg.modelScope.includes(cfg.defaultModelId)) {
+    // 选择默认模型时，如果它不在旧的 modelScope 里，自动加入可访问模型列表。
+    // 旧实现会强行退回 modelScope[0]，导致用户明明保存了新模型却始终显示旧模型。
+    if (!cfg.defaultModelId && cfg.modelScope.length) {
       cfg.defaultModelId = cfg.modelScope[0];
+    } else if (cfg.defaultModelId && cfg.modelScope.length && !cfg.modelScope.includes(cfg.defaultModelId)) {
+      cfg.modelScope = [...cfg.modelScope, cfg.defaultModelId];
     }
     await repo.upsertAIPAgentConfig(cfg);
     res.json({ ok: true, config: cfg });
