@@ -26,9 +26,9 @@ export function stripToolCallXml(content: string): string {
   let out = (content ?? '')
     .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '')
     .replace(/<function=[^\s>]+\s*>[\s\S]*?<\/function>/g, '')
-    // DSML 格式
-    .replace(/<｜｜DSML｜｜>[\s\S]*?<\/｜｜DSML｜｜>/g, '')
-    .replace(/<｜｜DSML｜｜ invoke[\s\S]*?<\/｜｜DSML｜｜ invoke>/g, '');
+    // DSML 格式（含 calls wrapper）
+    .replace(/<｜｜DSML｜｜[^>]*>[\s\S]*?<\/｜｜DSML｜｜[^>]*>/g, '')
+    .replace(/<｜｜DSML｜｜\s*invoke[\s\S]*?<\/｜｜DSML｜｜\s*invoke>/g, '');
   // 检查残留的开始标记
   const idx1 = out.indexOf('<tool_call');
   const idx2 = out.indexOf('<｜｜DSML｜｜');
@@ -79,7 +79,7 @@ export function parseXmlToolCalls(content: string): ParsedXmlToolCalls {
   // 解析 DSML 格式
   if (hasDsml) {
     // 匹配 DSML invoke 块
-    const invokeRe = /<｜｜DSML｜｜ invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/｜｜DSML｜｜ invoke>/g;
+    const invokeRe = /<｜｜DSML｜｜\s*invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/｜｜DSML｜｜\s*invoke>/g;
     let m: RegExpExecArray | null;
     while ((m = invokeRe.exec(src)) !== null) {
       const name = m[1].trim();
@@ -87,7 +87,7 @@ export function parseXmlToolCalls(content: string): ParsedXmlToolCalls {
       const args: Record<string, unknown> = {};
 
       // 解析 parameter 块
-      const paramRe = /<｜｜DSML｜｜ parameter\s+name="([^"]+)"(?:\s+string="([^"]*)")?\s*>([\s\S]*?)<\/｜｜DSML｜｜ parameter>/g;
+      const paramRe = /<｜｜DSML｜｜\s*parameter\s+name="([^"]+)"(?:\s+string="([^"]*)")?\s*>([\s\S]*?)<\/｜｜DSML｜｜\s*parameter>/g;
       let pm: RegExpExecArray | null;
       while ((pm = paramRe.exec(body)) !== null) {
         const paramName = pm[1].trim();
@@ -111,8 +111,8 @@ export function parseXmlToolCalls(content: string): ParsedXmlToolCalls {
 
     // 清理残留的 DSML 标记
     cleaned = cleaned
-      .replace(/<｜｜DSML｜｜>/g, '')
-      .replace(/<\/｜｜DSML｜｜>/g, '');
+      .replace(/<｜｜DSML｜｜[^>]*>/g, '')
+      .replace(/<\/｜｜DSML｜｜[^>]*>/g, '');
   }
 
   return { calls, cleaned: cleaned.replace(/\n{3,}/g, '\n\n').trim() };

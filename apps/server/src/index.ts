@@ -1056,7 +1056,7 @@ app.post('/api/s2/object-types/from-draft', async (req, res) => {
 // 仅支持"外键值 = 目标对象主键值"的关联（自关联/直接外键），需 join 的场景暂不自动处理。
 async function syncLinkInstances(
   apiName: string,
-  schema = 'public',
+  schema?: string,
 ): Promise<{ read: number; written: number; skipped: number; elapsedMs: number }> {
   const t0 = Date.now();
   const lt = await repo.getLinkType(apiName);
@@ -1068,13 +1068,15 @@ async function syncLinkInstances(
   }
   const conn = await store.getSourceConnection(src.sourceConnectionId);
   if (!conn) throw new Error(`数据源不存在: ${src.sourceConnectionId}`);
+  // 未显式指定 schema 时，使用数据源连接配置里的 schema（例如 bm），而不是写死 public。
+  const effectiveSchema = schema || (conn.connectionMeta as any)?.schema || 'public';
 
   // 多对多 join 表模式：关系实例直接来自关联表（对齐 Palantir join table dataset）
   if (lt.junctionTable) {
     if (!lt.sourceColumn || !lt.targetColumn) {
       throw new Error(`关系类型 ${apiName} 使用关联表模式，必须配置 sourceColumn / targetColumn`);
     }
-    const data = await store.readSourceTable(conn, { schema, table: lt.junctionTable, limit: 50000 });
+    const data = await store.readSourceTable(conn, { schema: effectiveSchema, table: lt.junctionTable, limit: 50000 });
     const colSet = new Set(data.columns.map((c) => c.name));
     if (!colSet.has(lt.sourceColumn) || !colSet.has(lt.targetColumn)) {
       throw new Error(
@@ -1097,22 +1099,25 @@ async function syncLinkInstances(
     return { read: data.rows.length, written, skipped, elapsedMs: Date.now() - t0 };
   }
 
-  const probe = await store.probeSourceTables(conn, schema);
+  const probe = await store.probeSourceTables(conn, effectiveSchema);
   if (!probe.reachable) throw new Error(`数据源不可达: ${probe.error ?? '未知错误'}`);
   const tbl = probe.tables.find((t) => t.table === src.sourceTable);
-  if (!tbl) throw new Error(`源表不存在: ${schema}.${src.sourceTable}`);
-  const srcPkCol = tbl.columns.find((c) => c.isPrimaryKey)?.name ?? 'id';
-  const fkCol = lt.foreignKey || lt.primaryKey;
+  if (!tbl) throw new Error(`源表不存在: ${effectiveSchema}.${src.sourceTable}`);
+  const srcPkCol = tbl.columns.find((c) => c.isPrimaryKey)?.name
+    ?? (src.properties.find((p) => p.required)?.sourceMapping as any)?.column
+    ?? (src.properties.find((p) => p.apiName === 'id')?.sourceMapping as any)?.column
+    ?? 'id';
+  const fkCol = lt.foreignKey;
   if (!fkCol) throw new Error(`关系类型 ${apiName} 未配置外键列（foreignKey），无法同步关系实例`);
   // 外键列必须存在于"源对象类型"的源表中；否则说明关系方向反了（外键在目标表上）
   if (!tbl.columns.some((c) => c.name === fkCol)) {
     throw new Error(
-      `外键列 ${fkCol} 不在源表 ${schema}.${src.sourceTable} 中（当前方向 ${lt.sourceType} → ${lt.targetType}）。` +
+      `外键列 ${fkCol} 不在源表 ${effectiveSchema}.${src.sourceTable} 中（当前方向 ${lt.sourceType} → ${lt.targetType}）。` +
       `关系方向应设为"持有外键的一方 → 被引用的一方"，例如 LeaveRecord → Employee（foreignKey=employee_id）。`,
     );
   }
 
-  const data = await store.readSourceTable(conn, { schema, table: src.sourceTable, limit: 50000 });
+  const data = await store.readSourceTable(conn, { schema: effectiveSchema, table: src.sourceTable, limit: 50000 });
   await repo.clearLinkInstances(apiName).catch(() => {});
   let written = 0;
   let skipped = 0;
@@ -1180,7 +1185,7 @@ app.post('/api/s2/link-types/from-draft', async (req, res) => {
     let sync: unknown = null;
     if (req.body?.sync !== false && (draft.foreignKey || draft.primaryKey || draft.junctionTable)) {
       try {
-        sync = await syncLinkInstances(draft.apiName, draft.schema || 'public');
+        sync = await syncLinkInstances(draft.apiName, draft.schema);
       } catch (e: any) {
         sync = { error: e.message };
       }
@@ -1194,7 +1199,7 @@ app.post('/api/s2/link-types/from-draft', async (req, res) => {
 // 手动重新同步某关系类型的关系实例（全量覆盖）
 app.post('/api/s2/link-types/:apiName/sync', async (req, res) => {
   try {
-    const result = await syncLinkInstances(req.params.apiName, (req.body?.schema as string) || 'public');
+    const result = await syncLinkInstances(req.params.apiName, req.body?.schema as string | undefined);
     res.json({ ok: true, ...result });
   } catch (e: any) {
     res.status(400).json({ error: e.message });
@@ -1875,9 +1880,13 @@ const agentRuntime: AgentRuntime = {
     apiName: string; displayName: string; description?: string;
     sourceType: string; targetType: string;
     cardinality?: 'one_to_one' | 'one_to_many' | 'many_to_one' | 'many_to_many';
+    sourceCardinality?: 'one' | 'many'; targetCardinality?: 'one' | 'many';
+    foreignKey?: string; targetKeyProperty?: string; primaryKey?: string;
+    pluralName?: string;
     joinType?: 'foreign_key' | 'junction_table';
     sourceColumn?: string; targetColumn?: string;
     junctionTable?: string; junctionSourceColumn?: string; junctionTargetColumn?: string;
+    sync?: boolean;
   }) => {
     if (!def?.apiName || !/^[A-Za-z][A-Za-z0-9_]*$/.test(def.apiName)) {
       throw new Error('apiName 必填，且只能以字母开头、仅含字母数字下划线');
@@ -1891,6 +1900,27 @@ const agentRuntime: AgentRuntime = {
     if (!(await repo.getObjectType(def.targetType))) {
       throw new Error(`目标对象类型不存在：${def.targetType}`);
     }
+
+    const sourceCardinality = def.sourceCardinality
+      ?? (def.cardinality?.startsWith('many') ? 'many' : 'one');
+    const targetCardinality = def.targetCardinality
+      ?? (def.cardinality?.endsWith('many') ? 'many' : 'one');
+    const junctionTable = def.junctionTable;
+    const isJunction = Boolean(junctionTable) || def.joinType === 'junction_table';
+    const junctionSource = def.sourceColumn ?? def.junctionSourceColumn;
+    const junctionTarget = def.targetColumn ?? def.junctionTargetColumn;
+    const foreignKey = isJunction ? undefined : (def.foreignKey ?? def.sourceColumn);
+    const targetKeyProperty = isJunction ? undefined : (def.targetKeyProperty ?? def.primaryKey ?? def.targetColumn);
+
+    if (isJunction) {
+      if (!junctionTable) throw new Error('中间表模式需要 junctionTable');
+      if (!junctionSource || !junctionTarget) {
+        throw new Error('中间表模式需要 sourceColumn / targetColumn');
+      }
+    } else if (!foreignKey) {
+      throw new Error('外键模式需要 foreignKey（源表中持有外键的列名）');
+    }
+
     await repo.createLinkType({
       apiName: def.apiName,
       displayName: def.displayName,
@@ -1898,14 +1928,36 @@ const agentRuntime: AgentRuntime = {
       sourceType: def.sourceType,
       targetType: def.targetType,
       cardinality: def.cardinality ?? 'one_to_many',
-      joinType: def.joinType ?? 'foreign_key',
-      sourceColumn: def.sourceColumn,
-      targetColumn: def.targetColumn,
-      junctionTable: def.junctionTable,
-      junctionSourceColumn: def.junctionSourceColumn,
-      junctionTargetColumn: def.junctionTargetColumn,
+      sourceCardinality,
+      targetCardinality,
+      primaryKey: targetKeyProperty,
+      foreignKey,
+      pluralName: def.pluralName,
+      visibility: 'Normal',
+      instanceSource: 'source',
+      version: 1,
+      junctionTable,
+      sourceColumn: isJunction ? junctionSource : undefined,
+      targetColumn: isJunction ? junctionTarget : undefined,
     } as any);
-    return { ok: true, apiName: def.apiName };
+    // createLinkType 只写基础列；外键/目标键/复数名等元数据用 update 补齐。
+    await repo.updateLinkType(def.apiName, {
+      primaryKey: targetKeyProperty,
+      foreignKey,
+      pluralName: def.pluralName,
+      junctionTable,
+      sourceColumn: isJunction ? junctionSource : undefined,
+      targetColumn: isJunction ? junctionTarget : undefined,
+    });
+    let sync: unknown = null;
+    if (def.sync !== false && (foreignKey || junctionTable)) {
+      try {
+        sync = await syncLinkInstances(def.apiName);
+      } catch (e: any) {
+        sync = { error: e.message };
+      }
+    }
+    return { ok: true, apiName: def.apiName, sync };
   },
   // 派生/函数建模：注册函数（存在则更新 body）
   createFunction: async (def: {
@@ -3439,6 +3491,8 @@ const MODELING_PROMPT = `
 \`\`\`
    - junctionTable 为关联表名；sourceColumn 映射源端主键、targetColumn 映射目标端主键；此模式不需要 foreignKey。
 4. 告知用户"确认后点击「确认创建」将创建关系类型并同步关系实例"，然后停止。
+   如果用户明确要求直接创建（而不是先给草案），可调用 create_link_type：外键模式传 foreignKey + targetKeyProperty，
+   中间表模式传 junctionTable + sourceColumn/targetColumn；默认会同步关系实例。创建后用 list_link_types 复核。
 
 ## 问数规则（重要）
 - 关联/多跳查询优先用 search_around（从对象集沿关系跳到对端对象），再对结果过滤/聚合；

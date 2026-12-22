@@ -57,9 +57,17 @@ export interface AgentRuntime {
     apiName: string; displayName: string; description?: string;
     sourceType: string; targetType: string;
     cardinality?: 'one_to_one' | 'one_to_many' | 'many_to_one' | 'many_to_many';
+    sourceCardinality?: 'one' | 'many'; targetCardinality?: 'one' | 'many';
+    // 外键模式：通过源表的外键列关联目标对象。
+    foreignKey?: string; targetKeyProperty?: string; primaryKey?: string;
+    pluralName?: string;
+    // 旧兼容入口：joinType + sourceColumn/targetColumn。
     joinType?: 'foreign_key' | 'junction_table';
     sourceColumn?: string; targetColumn?: string;
+    // 中间表模式。
     junctionTable?: string; junctionSourceColumn?: string; junctionTargetColumn?: string;
+    /** 是否在创建后尝试从源表同步关系实例，默认 true */
+    sync?: boolean;
   }): Promise<unknown>;
   // 派生/函数建模：注册函数、给对象类型加属性、计算派生属性验证
   createFunction(def: {
@@ -488,8 +496,9 @@ function allToolSpecs(): ToolSpec[] {
       function: {
         name: 'create_link_type',
         description:
-          '创建关系类型，定义两个对象类型之间的关联。支持外键模式（foreign_key）和中间表模式（junction_table）。' +
-          '创建前应先确认源/目标对象类型已存在，并理解数据模型。',
+          '创建关系类型，定义两个对象类型之间的关联。外键模式用 foreignKey + targetKeyProperty；' +
+          '中间表模式用 junctionTable + sourceColumn/targetColumn。方向统一为“持有外键的一方作为源端”。' +
+          '创建前应先确认源/目标对象类型已存在；默认会在创建后同步关系实例（sync 默认 true）。',
         parameters: {
           type: 'object',
           properties: {
@@ -503,16 +512,23 @@ function allToolSpecs(): ToolSpec[] {
               enum: ['one_to_one', 'one_to_many', 'many_to_one', 'many_to_many'],
               description: '基数关系',
             },
+            sourceCardinality: { type: 'string', enum: ['one', 'many'], description: '源端基数（可选，默认由 cardinality 推导）' },
+            targetCardinality: { type: 'string', enum: ['one', 'many'], description: '目标端基数（可选，默认由 cardinality 推导）' },
+            foreignKey: { type: 'string', description: '外键模式：源表中持有外键的列名，如 employment_org_id（源端 → 目标端）' },
+            targetKeyProperty: { type: 'string', description: '外键模式：目标对象类型的主键属性 apiName，如 orgId' },
+            primaryKey: { type: 'string', description: 'targetKeyProperty 的兼容别名' },
+            pluralName: { type: 'string', description: '复数显示名（可选）' },
             joinType: {
               type: 'string',
               enum: ['foreign_key', 'junction_table'],
-              description: '关联方式：foreign_key=外键列在源表，junction_table=中间表',
+              description: '兼容旧参数：foreign_key 或 junction_table；建议优先使用 foreignKey/targetKeyProperty 或 junctionTable',
             },
-            sourceColumn: { type: 'string', description: '外键列名（joinType=foreign_key 时必填）' },
-            targetColumn: { type: 'string', description: '目标表主键列（默认 id）' },
-            junctionTable: { type: 'string', description: '中间表名（joinType=junction_table 时必填）' },
-            junctionSourceColumn: { type: 'string', description: '中间表中指向源表的外键列' },
-            junctionTargetColumn: { type: 'string', description: '中间表中指向目标表的外键列' },
+            sourceColumn: { type: 'string', description: '兼容旧参数：外键模式时为外键列名；junction_table 时指向源表主键的列' },
+            targetColumn: { type: 'string', description: '兼容旧参数：外键模式时为目标主键属性名；junction_table 时指向目标表主键的列' },
+            junctionTable: { type: 'string', description: '关系实例来自的中间表名' },
+            junctionSourceColumn: { type: 'string', description: '中间表中指向源表主键的列（兼容别名）' },
+            junctionTargetColumn: { type: 'string', description: '中间表中指向目标表主键的列（兼容别名）' },
+            sync: { type: 'boolean', description: '是否创建后从源表同步关系实例，默认 true；纯元数据测试可传 false' },
           },
           required: ['apiName', 'displayName', 'sourceType', 'targetType'],
         },
@@ -1123,9 +1139,13 @@ function buildToolMap(rt: AgentRuntime, cfg: AIPAgentConfig) {
     create_link_type: async (a: any) => rt.createLinkType({
       apiName: a.apiName, displayName: a.displayName, description: a.description,
       sourceType: a.sourceType, targetType: a.targetType, cardinality: a.cardinality,
+      sourceCardinality: a.sourceCardinality, targetCardinality: a.targetCardinality,
+      foreignKey: a.foreignKey, targetKeyProperty: a.targetKeyProperty, primaryKey: a.primaryKey,
+      pluralName: a.pluralName,
       joinType: a.joinType, sourceColumn: a.sourceColumn, targetColumn: a.targetColumn,
       junctionTable: a.junctionTable, junctionSourceColumn: a.junctionSourceColumn,
       junctionTargetColumn: a.junctionTargetColumn,
+      sync: a.sync,
     }),
     list_link_types: async (a: any) => {
       const r: any = await rt.listLinkTypes({ keyword: a?.keyword, limit: a?.limit, offset: a?.offset });
@@ -1383,7 +1403,15 @@ export class AIPAgent {
             if (firstTokenAt === null) firstTokenAt = Date.now();
             contentBuf += chunk.delta.content;
             const xmlIdx = contentBuf.indexOf('<tool_call');
-            const safeEnd = xmlIdx >= 0 ? xmlIdx : Math.max(emittedLen, contentBuf.length - HOLDBACK);
+            const dsmlIdx = contentBuf.indexOf('<｜｜DSML｜｜');
+            const markerIdx = Math.min(
+              xmlIdx >= 0 ? xmlIdx : Infinity,
+              dsmlIdx >= 0 ? dsmlIdx : Infinity,
+            );
+            // 工具调用标记之后的内容不能当正文流式发给用户；否则 DSML/XML 大块会在解析前泄漏。
+            const safeEnd = markerIdx !== Infinity
+              ? markerIdx
+              : Math.max(emittedLen, contentBuf.length - HOLDBACK);
             if (safeEnd > emittedLen) {
               const piece = contentBuf.slice(emittedLen, safeEnd);
               emittedLen = safeEnd;
