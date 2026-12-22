@@ -14,5 +14,6 @@
 | [S5-ai-orchestration.md](S5-ai-orchestration.md) | AI 决策编排 | F5.1 语义搜索 · F5.2 LLM 函数 · F5.3 智能体 · F5.4 NL2Query |
 | [S6-governance.md](S6-governance.md) | 权限与治理 | F6.1 角色权限 · F6.2 定义治理 · F6.3 审计日志 |
 | [MCP.md](MCP.md) | MCP 接口 | Streamable HTTP · stdio 桥 · 工具组 · 鉴权 |
+| [AIP-VOICE.md](AIP-VOICE.md) | AIP 语音输入 | 本地 SenseVoice · 流式分段 · 实时字幕 · 停止后整理 |
 
 > 总纲与项目说明见根目录 [../README.md](../README.md)。

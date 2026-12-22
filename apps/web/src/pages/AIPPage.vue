@@ -177,15 +177,24 @@
 
       <div class="composer">
         <el-input
+          ref="inputRef"
           v-model="input"
           type="textarea"
           :rows="3"
-          placeholder="向智能体提问，例如：列出高风险离职人员"
+          placeholder="向智能体提问，例如：世界杯小组排名；也可点击话筒语音输入"
           @keydown.ctrl.enter="send"
         />
         <div class="composer-actions">
+          <VoiceStreamInput
+            :agent-id="currentId"
+            :session-key="currentConvId || currentId"
+            :disabled="streaming"
+            :capture-insertion="captureVoiceInsertion"
+            :insert-text="insertVoiceText"
+            @active-change="voiceActive = $event"
+          />
           <el-button @click="stopStream" :disabled="!streaming">停止</el-button>
-          <el-button type="primary" @click="send" :disabled="streaming">发送 (Ctrl+Enter)</el-button>
+          <el-button type="primary" @click="send" :disabled="streaming || voiceActive">发送 (Ctrl+Enter)</el-button>
         </div>
       </div>
     </section>
@@ -198,6 +207,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import MarkdownIt from 'markdown-it';
 import { useRouter } from 'vue-router';
 import { aip as api, s2, AIPAgentConfigDTO, AIPConversationDTO, AIPMessageDTO } from '../api';
+import VoiceStreamInput from '../components/VoiceStreamInput.vue';
 
 const router = useRouter();
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
@@ -217,7 +227,9 @@ const input = ref('');
 const streaming = ref(false);
 let abortCtl: AbortController | null = null;
 const scrollRef = ref<HTMLElement | null>(null);
+const inputRef = ref<any>(null);
 const cfgLoading = ref(false);
+const voiceActive = ref(false);
 
 const TOOL_OPTIONS = [
   { value: 'functions', label: '函数' },
@@ -232,7 +244,7 @@ const TOOL_OPTIONS = [
   { value: 'workflows', label: '工作流' },
 ];
 const quickPrompts = [
-  '现在哪些员工离职风险较高？', '列出所有对象类型', '统计各部门人数', '运行一次全部规则', '查看当前告警',
+  '列出所有对象类型', '世界杯有哪些球队？', '统计各小组的球队数量', '世界杯赛程有多少场？', '计算世界杯小组排名',
 ];
 const enabledToolLabels = computed(() =>
   (currentConfig.value?.enabledTools ?? []).map((t) => TOOL_OPTIONS.find((o) => o.value === t)?.label ?? t),
@@ -392,7 +404,41 @@ async function confirmDraft(m: any) {
   }
 }
 
+// 语音输入把识别结果插回当前光标；若录音期间草稿被改过，则交给用户选择插入/丢弃。
+interface VoiceInsertion { value: string; start: number; end: number; }
+function voiceTextarea(): HTMLTextAreaElement | null {
+  return (inputRef.value?.textarea as HTMLTextAreaElement | undefined) ?? null;
+}
+function captureVoiceInsertion(): VoiceInsertion {
+  const ta = voiceTextarea();
+  return {
+    value: input.value,
+    start: ta?.selectionStart ?? input.value.length,
+    end: ta?.selectionEnd ?? input.value.length,
+  };
+}
+function insertVoiceText(text: string, span: VoiceInsertion | null = null): boolean {
+  if (span && input.value !== span.value) return false;
+  const ta = voiceTextarea();
+  const start = span ? span.start : (ta?.selectionStart ?? input.value.length);
+  const end = span ? span.end : (ta?.selectionEnd ?? input.value.length);
+  input.value = input.value.slice(0, start) + text + input.value.slice(end);
+  void nextTick(() => {
+    const el = voiceTextarea();
+    if (el) {
+      el.focus();
+      const pos = start + text.length;
+      el.setSelectionRange(pos, pos);
+    }
+  });
+  return true;
+}
+
 async function send() {
+  if (voiceActive.value) {
+    ElMessage.warning('请先结束语音输入');
+    return;
+  }
   const text = input.value.trim();
   if (!text || streaming.value) return;
 
@@ -776,7 +822,7 @@ onMounted(async () => {
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
 .composer { margin-top: 10px; }
-.composer-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.composer-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
 .muted { color: #909399; }
 .small { font-size: 12px; }
 .stopped-hint {

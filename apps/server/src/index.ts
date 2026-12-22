@@ -30,6 +30,7 @@ import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { ListToolsRequestSchema, CallToolRequestSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { OpenAICompatibleLLM, heuristicIsReasoning } from '@ontology/ai-orchestration';
+import { voiceStatus, transcribeVoice, polishVoiceText, VOICE_LANGUAGES } from './voice';
 import type { AIPAgentConfig, AIPProvider, AIPModel } from '@ontology/ontology-core';
 
 const META_URL =
@@ -169,7 +170,7 @@ async function bootstrapEnterpriseBiz() {
 }
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 export function createApp() {
   return app;
@@ -2618,6 +2619,69 @@ async function resolveActiveModel(modelId: string): Promise<{ ref: ActiveModelRe
     },
   };
 }
+
+// ---------- 语音输入：本地 SenseVoice STT + 停止后整理 ----------
+// 与 DSH 的 dsh-voice-stream 保持同一套本地识别/整理逻辑；这里直接运行本地模型，
+// 不调用 DSH 服务。整理模型跟随当前 AIP Agent 的默认模型。
+async function resolveVoicePolishModel(agentId?: string, modelId?: string): Promise<{ provider: string; model: string; baseUrl: string; apiKey?: string } | null> {
+  const cfg = await repo.getAIPAgentConfig(agentId || 'default');
+  const wantModelId = modelId || cfg?.defaultModelId;
+  if (!wantModelId) return null;
+  const resolved = await resolveActiveModel(wantModelId);
+  if (!resolved) return null;
+  return {
+    provider: resolved.model?.providerId ?? 'unknown',
+    model: resolved.ref.apiName,
+    baseUrl: resolved.ref.baseUrl,
+    apiKey: resolved.ref.apiKey,
+  };
+}
+
+app.get('/api/voice/status', async (req, res) => {
+  const voice = voiceStatus();
+  let polish = { available: false as boolean, provider: null as string | null, model: null as string | null, message: undefined as string | undefined };
+  try {
+    const selection = await resolveVoicePolishModel(req.query.agentId as string | undefined, req.query.modelId as string | undefined);
+    if (selection) polish = { available: true, provider: selection.provider, model: selection.model, message: undefined };
+    else polish.message = '当前 AIP Agent 没有可用模型';
+  } catch (e: any) {
+    polish.message = e?.message || '整理模型不可用';
+  }
+  res.json({ ...voice, languages: [...VOICE_LANGUAGES], polishAvailable: polish.available, polishInfo: polish });
+});
+
+app.get('/api/voice/polish/info', async (req, res) => {
+  try {
+    const selection = await resolveVoicePolishModel(req.query.agentId as string | undefined, req.query.modelId as string | undefined);
+    if (!selection) return res.json({ available: false, provider: null, model: null, message: '当前 AIP Agent 没有可用模型' });
+    res.json({ available: true, provider: selection.provider, model: selection.model });
+  } catch (e: any) {
+    res.json({ available: false, provider: null, model: null, message: e?.message || '整理模型不可用' });
+  }
+});
+
+app.post('/api/voice/transcribe', async (req, res) => {
+  try {
+    if (!voiceStatus().available) return res.status(503).json({ error: '本地 SenseVoice 模型未就绪' });
+    const result = await transcribeVoice(req.body?.audioBase64, req.body?.language || 'auto');
+    res.json(result);
+  } catch (e: any) {
+    res.status(400).json({ error: e?.message || '语音识别失败' });
+  }
+});
+
+app.post('/api/voice/polish', async (req, res) => {
+  try {
+    const text = typeof req.body?.text === 'string' ? req.body.text : '';
+    if (text.trim() === '') return res.status(400).json({ error: 'text 不能为空' });
+    const selection = await resolveVoicePolishModel(req.body?.agentId, req.body?.modelId);
+    if (!selection) return res.status(503).json({ error: '整理模型不可用' });
+    const result = await polishVoiceText(text, typeof req.body?.language === 'string' ? req.body.language : 'auto', selection);
+    res.json(result);
+  } catch (e: any) {
+    res.status(502).json({ error: e?.message || '整理失败' });
+  }
+});
 
 // Agent 对话入口（非流式，保留兼容）
 app.post('/api/aip/agent/:id/run', async (req, res) => {

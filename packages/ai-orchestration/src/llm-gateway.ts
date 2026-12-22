@@ -38,6 +38,7 @@ export interface LLMRequest {
 export interface LLMResponse {
   content: string | null;
   reasoningContent?: string; // 思维链/推理内容（qwen3.6 等推理模型）
+  finishReason?: string | null; // 模型停止原因：stop / length / content_filter 等
   toolCalls: ToolCall[];
 }
 
@@ -107,6 +108,7 @@ export class OpenAICompatibleLLM {
     return {
       content: msg.content ?? null,
       reasoningContent: (msg as any).reasoning_content ?? undefined,
+      finishReason: choice.finish_reason ?? null,
       toolCalls: (msg.tool_calls ?? []).map((tc: any) => ({
         id: tc.id,
         type: 'function',

@@ -677,3 +677,46 @@ export const apps = {
   remove: (id: string) => http.delete(`/apps/${encodeURIComponent(id)}`).then((r) => r.data),
   publish: (id: string) => http.post<ApplicationDTO>(`/apps/${encodeURIComponent(id)}/publish`).then((r) => r.data),
 };
+
+// ---------- AIP 语音输入（本地 SenseVoice + 整理） ----------
+export interface VoicePolishInfo {
+  available: boolean;
+  provider: string | null;
+  model: string | null;
+  message?: string;
+}
+export interface VoiceStatusDTO {
+  available: boolean;
+  providerId?: string;
+  engine?: string;
+  languages: string[];
+  missing?: string[];
+  reason?: string;
+  polishAvailable?: boolean;
+  polishInfo?: VoicePolishInfo;
+}
+export interface VoiceTranscribeResult {
+  text: string;
+  audioSeconds: number;
+  inferenceSeconds: number;
+}
+export interface VoicePolishResult {
+  text: string;
+  provider: string;
+  model: string;
+  elapsedMs: number;
+  fallback: string | null;
+  changed: boolean;
+  budget: number;
+}
+
+export const voice = {
+  status: (agentId?: string, modelId?: string) =>
+    http.get<VoiceStatusDTO>('/voice/status', { params: { agentId, modelId } }).then((r) => r.data),
+  polishInfo: (agentId?: string, modelId?: string) =>
+    http.get<VoicePolishInfo>('/voice/polish/info', { params: { agentId, modelId } }).then((r) => r.data),
+  transcribe: (audioBase64: string, language: string) =>
+    http.post<VoiceTranscribeResult>('/voice/transcribe', { audioBase64, language }).then((r) => r.data),
+  polish: (body: { text: string; language: string; agentId?: string; modelId?: string }) =>
+    http.post<VoicePolishResult>('/voice/polish', body).then((r) => r.data),
+};

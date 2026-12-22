@@ -23,3 +23,6 @@ todo.md
 
 # AI 生成图片（非源码）
 generated-images/
+
+# 本地语音模型（由本机 DSH SenseVoice 模型复制，体积大，不入库）
+apps/server/models/voice/
