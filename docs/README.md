@@ -1,6 +1,6 @@
 # 文档索引
 
-本目录包含 6 份独立子系统需求文档。每份结构一致：概述 / 边界与依赖 / 一级功能需求 / 接口契约 / 对比 Palantir 的裁剪说明。
+本目录包含项目各子系统的需求、设计与接入文档。每份结构一致：概述 / 边界与依赖 / 一级功能需求 / 接口契约 / 对比 Palantir 的裁剪说明。
 
 | 文档 | 子系统 | 一级功能 |
 |---|---|---|
@@ -13,5 +13,6 @@
 | [S4-app-builder.md](S4-app-builder.md) | 应用构建 | F4.1 低代码应用 · F4.2 对象视图 · F4.3 仪表盘看板 |
 | [S5-ai-orchestration.md](S5-ai-orchestration.md) | AI 决策编排 | F5.1 语义搜索 · F5.2 LLM 函数 · F5.3 智能体 · F5.4 NL2Query |
 | [S6-governance.md](S6-governance.md) | 权限与治理 | F6.1 角色权限 · F6.2 定义治理 · F6.3 审计日志 |
+| [MCP.md](MCP.md) | MCP 接口 | Streamable HTTP · stdio 桥 · 工具组 · 鉴权 |
 
 > 总纲与项目说明见根目录 [../README.md](../README.md)。
