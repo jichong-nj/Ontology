@@ -88,7 +88,7 @@
         </el-form-item>
         <template v-if="form.targetKind === 'object' && form.mode === 'incremental'">
           <el-form-item label="增量游标列">
-            <el-select v-model="form.cursorColumn" filterable style="width: 100%" placeholder="选择源表列" @change="onCursorChange">
+            <el-select v-model="form.cursorColumn" filterable allow-create default-first-option style="width: 100%" placeholder="选择或输入源表列，如 recording_update_time" @change="onCursorChange">
               <el-option v-for="p in cursorProps" :key="p.column" :label="p.label" :value="p.column" />
             </el-select>
             <div v-if="!cursorProps.length" class="muted small">该对象类型没有可用的 sourceMapping 列。</div>
@@ -167,9 +167,13 @@ const currentObjectType = computed(() => objectTypes.value.find((x) => x.apiName
 const cursorProps = computed(() => {
   const ot = currentObjectType.value;
   if (!ot) return [];
-  return (ot.properties || [])
+  const items = (ot.properties || [])
     .map((p: any) => ({ column: sourceColumn(p), label: `${p.displayName || p.apiName}（${sourceColumn(p) || '?'}）`, type: p.type }))
     .filter((x) => !!x.column);
+  if (form.value.cursorColumn && !items.some((x) => x.column === form.value.cursorColumn)) {
+    items.unshift({ column: form.value.cursorColumn, label: `源表列（${form.value.cursorColumn}）`, type: form.value.cursorType || 'timestamp' });
+  }
+  return items;
 });
 const sourceInfo = computed(() => {
   if (form.value.targetKind === 'link') {
