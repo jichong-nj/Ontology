@@ -407,44 +407,24 @@ POST   /api/scenarios/:id/merge
 
 ---
 
-## 8. UI 实现
+## 8. UI 实现（当前）
 
-文件：`apps/web/src/pages/scenario/ScenarioWorkbench.vue`
-路由：`/s2/scenarios`
-导航：左侧 Ontology 菜单中的 **Scenario Lab**
+专用 `ScenarioWorkbench.vue` 页面和 `/s2/scenarios` 页面已经移除：
 
-页面组件：
+- 当前 `/s2/scenarios` 路由重定向到 `/apps`；
+- Scenario/Step 通过通用 **Apps Runtime** 的 `scenarioEnabled` 应用使用；
+- World Cup 示例应用通过 `npm run seed:sample-apps` 创建；
+- Runtime 顶部提供 Scenario / Step 切换；对象表格、指标、函数结果、Action 根据当前 Scenario/Step 读取/写入；
+- 通用 App Runtime 的 Scenario 工具条支持选择、新建和 Step 切换；更复杂的 Scenario 管理/分支仍通过 API 或后续 UI 完成；
+- 本节及 `images/scenario-world-cup*.png` 保留为早期专用工作台的历史参考。
 
-- Scenario 选择 / 新建 / 删除
-- 赛程表：
-  - 支持按小组筛选
-  - 显示主队、客队、比分、赛程 ID
-  - 点击一行作为当前选中比赛
-- Step 时间线：
-  - Baseline + 所有 Steps
-  - 显示 Action、状态、编辑数量
-  - 点击切换 asOfStep
-- 修改选中比赛：
-  - 主客队比分输入
-  - 生成新 Step
-- 自动预测剩余赛程：
-  - seed 输入
-  - 调用 `predictRemainingFixtures`
-- 本 Step 变化：
-  - 显示 created / updated / deleted 对象和 changed fields
-  - 预测 Step 显示 69 个对象变化
-- 计算结果：
-  - 已赛 / 未赛 / 球队数 / 出线数 / 出线第三名
-  - 小组排名表
-  - 第三名竞争表
-  - 总体排名表
-- 历史 Step 只读：
-  - 查看历史 Step 时操作区禁用
-  - 可以点击“从当前 Step 分支”创建新 Scenario
+当前路由：
 
-![Scenario Step](images/scenario-world-cup-step.png)
-
----
+```text
+/s2/scenarios  →  redirect /apps
+/apps          →  应用列表
+/apps/:id/run  →  通用 App Runtime（含 Scenario 工具条）
+```
 
 ## 9. 运行方式
 
@@ -467,19 +447,18 @@ npm run dev --workspace=apps/web
 访问：
 
 ```
-http://localhost:5173/s2/scenarios
+http://localhost:5173/apps
+# 打开 World Cup 情景分析（示例应用）的 Runtime
 ```
 
 ### 9.3 手工验证
 
-1. 新建 Scenario
-2. 基线显示：3 场已赛、69 场未赛
+1. 从 `/apps` 打开 World Cup 示例应用 Runtime
+2. 选择/新建 Scenario，查看基线赛程
 3. 点击“预测剩余比赛”（seed 2026）
-4. 看到 Step 1 生成，赛程表 72 场全部有比分
-5. 选择一场比赛，修改比分，生成 Step 2
-6. 点击 Step 1 / Step 2，查看不同状态的赛程和排名
-7. 点击“第三名竞争”“总体排名”查看排名
-8. 点击历史 Step，再点“从当前 Step 分支”
+4. 看到 Step 生成，赛程表 72 场全部有比分 / 功能组件结果更新
+5. 通过 Runtime 的 Scenario/Step 切换查看不同状态
+6. 需要修改比分/分支时，使用 API 或后续 Scenario 管理界面
 
 ---
 
@@ -525,19 +504,9 @@ npm run qa:scenario
 }
 ```
 
-### 10.2 UI 浏览器测试
+### 10.2 UI 浏览器测试（历史）
 
-用 Playwright 打开 `/s2/scenarios` 验证：
-
-- 页面标题、Scenario 选择器正常
-- 赛程表 72 行
-- Step 时间线显示
-- 点击“新建 Scenario”可创建
-- 点击“预测剩余比赛”生成新 Step
-- 预测后统计显示“已赛 72 / 72，未赛 0，出线 32”
-- 第三名竞争表 12 行
-- 总体排名表 48 行
-- 控制台无页面级 JS 异常
+专用页面 `/s2/scenarios` 已移除；当前前端 Scenario 能力由通用 Apps Runtime 提供，使用 `/apps` 中的 World Cup 示例应用验证。旧的 ScenarioWorkbench UI 测试描述保留作为历史记录，不再对应现有路由。
 
 ---
 
@@ -569,10 +538,11 @@ npm run qa:scenario
    - 没有实现 Workflow 的 `executionContext=scenario`
    - 这两项是下一步最自然的扩展：AIP 负责生成假设和解释步骤，Workflow 负责自动连续步骤
 
-6. **前端目前是 World Cup 专用工作台**
+6. **前端使用通用 Apps Runtime，World Cup 是示例应用**
+   - 专用 ScenarioWorkbench 页面已移除
    - 后端 ScenarioService/API 是通用的
-   - 前端页面按 World Cup 模型定制
-   - 图书 Scenario 可以直接复用这套 API，只需新增对象、函数和 Action，并在 UI 上增加一个表格/指标组件
+   - 通过 Apps Runtime 的 Scenario 开关选择 Scenario / Step
+   - 新业务可直接复用 API，并以 Apps 配置页面/组件
 
 7. **公平竞赛分**
    - 与视频一致：没有卡牌数据时，组内最后用 FIFA 排名打破平局，而不是公平竞赛分

@@ -15,6 +15,20 @@ DROP TABLE IF EXISTS object_mapping CASCADE;
 DROP TABLE IF EXISTS source_connection CASCADE;
 DROP TABLE IF EXISTS object_type CASCADE;
 
+-- ---------- S1 源连接（object_type 将引用它） ----------
+
+CREATE TABLE source_connection (
+  id              TEXT PRIMARY KEY,
+  display_name    TEXT NOT NULL,
+  kind            TEXT NOT NULL CHECK (kind IN ('database','warehouse','api','file')),
+  read_only       BOOLEAN NOT NULL DEFAULT TRUE,   -- 强制只读
+  connection_meta JSONB NOT NULL,
+  secret_ref      TEXT NOT NULL,                   -- 指向密钥库，非明文
+  status          TEXT NOT NULL CHECK (status IN ('connected','error','pending')),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- ---------- S2 元数据（图拓扑） ----------
 
 CREATE TABLE object_type (
@@ -255,17 +269,6 @@ CREATE INDEX idx_aip_message_conv ON aip_message(conversation_id, created_at);
 
 -- ---------- S1 映射配置（只读接入 + 对象↔源映射） ----------
 
-CREATE TABLE source_connection (
-  id              TEXT PRIMARY KEY,
-  display_name    TEXT NOT NULL,
-  kind            TEXT NOT NULL CHECK (kind IN ('database','warehouse','api','file')),
-  read_only       BOOLEAN NOT NULL DEFAULT TRUE,   -- 强制只读
-  connection_meta JSONB NOT NULL,
-  secret_ref      TEXT NOT NULL,                   -- 指向密钥库，非明文
-  status          TEXT NOT NULL CHECK (status IN ('connected','error','pending')),
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
 
 CREATE TABLE object_mapping (
   id                   TEXT PRIMARY KEY,

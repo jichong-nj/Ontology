@@ -1,4 +1,6 @@
-# 通用规则引擎（Rule Engine）重构设计
+# 通用规则引擎（Rule Engine）重构设计（历史设计）
+
+> 当前实现基线：自动化模块已演进为 `automation` / `automation_run` / `automation_staged_effect` / `notification`，并支持 cron、事件触发、多 effect、级联防护和 staged effects。本文保留规则引擎的早期设计过程；详见 [AUTOMATION-DESIGN.md](AUTOMATION-DESIGN.md)。
 
 > 目标：把当前"告警专属"的 `alert_rule` 机制，抽象为"当满足条件就执行动作"的通用自动化规则（Automation Rule），
 > 与 Palantir Foundry/AIP 的 **Watchdog + Action Type + Schedule** 三者同构。

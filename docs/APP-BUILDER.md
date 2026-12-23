@@ -129,7 +129,7 @@ interface AppWidget {
 {
   "type": "object-table",
   "config": {
-    "objectType": "Organization",
+    "objectType": "Org",
     "columns": ["orgName", "orgType", "orgHierarchy", "orgAddress"],
     "filter": [
       { "property": "orgHierarchy", "operator": "eq", "value": "省级" }
@@ -162,7 +162,7 @@ eq / neq / contains / gt / gte / lt / lte / isNull
 {
   "type": "metric",
   "config": {
-    "objectType": "Organization",
+    "objectType": "Org",
     "aggregation": "count",
     "property": "",
     "filter": []
@@ -310,24 +310,15 @@ Runtime 能力：
 
 ## 6. 示例应用
 
-可以通过下面的脚本创建/同步两个通过通用 Apps API 配置的示例应用（已发布）：
+可以通过下面的脚本创建/同步 World Cup 示例应用（已发布）：
 
 ```bash
 npm run seed:sample-apps
 ```
 
-当前数据库里创建了两个示例应用：
+当前数据库里保留 World Cup 示例应用：
 
-### 6.1 保密业务概览（示例应用）
-
-- 组件：
-  - Markdown 说明
-  - 机构总数（Organization count）
-  - 人员总数（Person count）
-  - 机构列表（Organization 表格）
-- 作用：验证通用对象表格和指标，不依赖 Scenario
-
-### 6.2 World Cup 情景分析（示例应用）
+### 6.1 World Cup 情景分析（示例应用）
 
 - `scenarioEnabled: true`
 - 组件：
@@ -338,7 +329,7 @@ npm run seed:sample-apps
   - Function：`computeWorldCupStandings`
 - 作用：验证 Scenario 上下文、Step 切换、函数返回
 
-这些应用的定义都在 `application.definition` 的 JSON 中，不需要改前端代码。
+该应用的定义在 `application.definition` 的 JSON 中，不需要改前端代码。
 
 ---
 
@@ -380,10 +371,6 @@ npm run qa:apps
 - Builder 添加 Markdown 组件
 - 编辑组件标题
 - 保存后组件持久化
-- 示例应用 Runtime 显示：
-  - 机构总数 20
-  - 人员总数 100
-  - 机构列表 20 行
 - Scenario 示例 Runtime 显示：
   - Scenario 工具条
   - 当前场景
@@ -467,7 +454,7 @@ npm run build --workspace=apps/web
 npm run app:init          # 创建 application 表
 npm run scenario:init     # 如尚未创建 scenario 表
 npm run seed:world-cup    # 如需 World Cup 示例数据
-npm run seed:sample-apps  # 创建/更新两个示例应用
+npm run seed:sample-apps  # 创建/更新 World Cup 示例应用
 npm run dev --workspace=apps/server
 npm run dev --workspace=apps/web
 ```

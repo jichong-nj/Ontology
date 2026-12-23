@@ -1,9 +1,9 @@
 # Automation（自动化）功能设计文档
 
 - 状态：**Implemented（Phase 1 + Phase 2 核心）**
-- 日期：2026-11-26（初稿）/ 2026-11-26（实施记录）
+- 日期：2026-11-26（初稿）/ 2026-11-26（实施记录）；当前实现基线复核：2026-12-23
 - 范围：把现有「规则中心（Rules）」演进为 Palantir Automate 模式的独立 Automation 模块
-- 非目标（本期不做）：完整 RBAC、跨租户隔离、复杂工作流编排（BPMN）
+- 非目标（本期不做）：完整 RBAC、跨租户隔离、复杂工作流编排（BPMN；该能力由独立的 Workflow Builder 承担）
 
 ---
 
@@ -452,7 +452,7 @@ if 全部失败 → failed
 
 1. 数据库表直接由 `rule` 改名为 `automation`（`automation_run` 为运行历史）；
 2. 支持多 effect：action / function / notify(inapp|webhook) / webhook；
-3. staged writes（人工确认后写入）暂不做；
+3. staged effects（人工确认后执行 effect）已实现；
 4. 运行历史永久保留，提供 UI 审计/维护；删除 automation 不删除历史（去掉 FK）；
 5. 执行身份：平台身份；
 6. 支持 5 字段 cron（Palantir Automate 的 time condition 支持 cron）。
@@ -487,12 +487,11 @@ if 全部失败 → failed
 
 ### 13.4 仍待实现
 
-1. change-aware 触发（新增/修改/删除、字段变化）；
-2. dataset 触发；
-3. staged writes / 人工确认；
-4. 权限、执行身份、审计；
-5. 通知中心 UI（当前 inapp 通知仅 API/DB 可见）；
-6. effect 参数/重试/fallback 的可视化编辑（当前 API 支持，UI 仅基础字段）。
+1. dataset 触发；
+2. 权限、执行身份、审计（S6 未实现）；
+3. 通知中心 UI（inapp 通知 API/DB 已存在）；
+4. effect 参数/重试/fallback 的完整可视化编辑；
+5. 源库 CDC 触发（当前 ChangeBus 只覆盖平台自身写入，源表变化需先同步）。
 
 ### 13.6 回归测试命令
 

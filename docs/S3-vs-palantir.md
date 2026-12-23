@@ -12,11 +12,11 @@
 |---|---|---|---|
 | Object Types | `ObjectType` + `object_write`（可写侧）/ 源表（只读侧） | ✅ 对应 | 区分只读源端与本体制可写侧，符合"源端只读、动作不回写"约束 |
 | Properties / Derived Properties | `PropertyDef.derived` + `reducer`（`countLinks`/`avgLinks`） | ✅ 对应 | Palantir 派生属性同样由函数/聚合计算、不落库；我们已实现 avgLinks 聚合对端属性 |
-| Link Types | `LinkType` + `link_instance` | ✅ 对应 | 仅支持 one-to-one/one-to-many/many-to-many（缺 many-to-one，因源外键语义） |
-| Action Types | `ActionType` + `effect{kind:function\|write}` | ⚠️ 部分 | 缺 `validationNotifications`、`formedFrom`、`parameters` 的运行时校验与回填 |
+| Link Types | `LinkType` + `link_instance` | ✅ 对应 | 支持 one-to-one/one-to-many/many-to-one/many-to-many；外键与中间表模式；自选主键仍未实现 |
+| Action Types | `ActionType` + `effect{kind:function\|write}` + preconditions | ⚠️ 部分 | 已支持 preconditions 前置校验；仍缺 `validationNotifications`、`formedFrom`、完整表单回填/审计 |
 | Functions | `OntologyFunction` + `TypeScriptFunctionSandbox` | ⚠️ 部分 | 仅 TS 可执行；缺 Python 运行时、缺"函数即本体一等公民"的 UI/版本治理 |
 | Interfaces | `InterfaceDef` + 接口方法 | ✅ 框架在 | 多态运行时引擎在，但无实际接口/实现样例落地 |
-| Scheduling / Automation | `AutomationRule`（`RuleScheduler`，表 `rule`）+ 定时轮询 + 事件触发(schedule/event trigger) + 多 effect 动作(function/write/notify/approval) | 🆕 新增 | Palantir 由 Pipeline/Action 调度或 AIP Automate / Watchdog 承担；我们已抽象为通用规则引擎（条件函数→动作），Step 2 已加事件触发与多 effect 动作类型 |
+| Scheduling / Automation | `automation` + `RuleScheduler` + ChangeBus 事件 + staged effects | 🆕 新增 | 支持 cron/interval、对象写入事件、多 effect、通知/webhook、级联防护、运行历史与人工审批；无源端 CDC |
 
 ## 2. 关键差距（按重要性排序）
 
@@ -28,10 +28,10 @@
 - **建议**：要么把 `dimissionRisk` 也做成派生属性（`expression`/`function` 算子），要么在源数据
   变更时触发函数重算（需要 CDC / 写入钩子，目前没有）。
 
-### G2. 告警调度器是"轮询"而非"事件驱动"
-- Palantir 的自动化通常由数据更新事件或 Pipeline 调度驱动（事件驱动）。
-- 我们是 `setInterval` 轮询 + 节流，**新增/变更实例后最多延迟一个 `intervalSeconds` 才发现**。
-- **建议**：增加"实例写入即触发"钩子（`writeObjectPatch` 后发布事件），让规则可订阅事件而非纯轮询。
+### G2. 事件覆盖范围有限
+- 当前已实现 ChangeBus：平台写入（同步 / 动作 / 函数）后可触发 automation / workflow 的事件节点；
+- 仍不支持源库直接变更的 CDC；源库改动必须先同步进本体才可被感知；
+- 事件只区分 created/updated/deleted，没有完整的字段级 CDC 语义。
 
 ### G3. 函数沙箱安全边界不足
 - Palantir Functions 运行在强隔离（受限 IO、受限资源、禁止任意网络/文件系统）。
@@ -39,11 +39,11 @@
 - **风险**：一个恶意/失控函数可拖垮服务；生产不可用。
 - **建议**：加执行超时、禁用 `require`/网络、资源配额，或迁入独立 worker 进程（已是 F2.6 二期规划）。
 
-### G4. Action 的治理与回填缺失
-- Palantir Action 支持：`validationNotifications`（提交前校验并回显）、`parameters` 默认值/级联、
-  `formedFrom`（从对象预填）、`webhooks`、`versioned history`。
-- 我们 Action 仅有 `effect{kind,ref}`，**无校验、无表单回填、无审计历史**。
-- **建议**：`write` 类动作应支持字段级校验与审计；`function` 类动作应可被 Workshop 式表单触发。
+### G4. Action 的治理与回填仍有差距
+- 当前已支持 `preconditions`（requiredProperty/minValue/maxValue/notEmpty）；
+- 仍缺 `validationNotifications`、`parameters` 默认值/级联、`formedFrom` 从对象预填、
+  `webhooks`、版本历史与 S6 审计；
+- UI 中的 Action 触发表单/回填仍不完整。
 
 ### G5. 多租户 / 权限 / 版本治理
 - Palantir 是强多租户 + 列级权限（S6）+ 对象版本时间旅行。
@@ -51,12 +51,13 @@
 - **建议**：权限与版本是"企业级"底线，原型阶段可接受，但需在设计文档明确"不在范围内"。
 
 ### G6. 可观测与编排
-- Palantir 有 Action 执行历史、函数调用链路、AIP Logic 可视化编排。
-- 我们仅有 `RuleScheduler` 的 `RuleEvaluationResult` 返回，无持久化执行日志/链路追踪。
+- 当前已有 automation_run / automation_staged_effect / notification、workflow_run / workflow_version 和 AIP 会话统计；
+- 仍缺统一跨子系统的执行链路追踪、AIP Action 审计、完整可观测平台；
+- 过程编排已有 Workflow Builder，但和 AIP/Scenario 的整合仍有限。
 
 ## 3. 已做到位、且对标正确的部分
 1. **源端只读、本体可写侧分离**：`object_write` 不回写 S1 映射源，符合 Palantir "Ontology 是操作层、源是只读真相源"的约束。
-2. **Action/Functions 解耦 + 规则化调度**：`AlertRule`（通用规则）仅引用 `functionApiName`/`actionApiName`，逻辑与调度分离——与 Foundry "Action 调用 Function、Schedule 驱动"及 Watchdog + Action Type 一致。告警仅是动作产物之一，规则引擎本身通用。
+2. **Action/Functions 解耦 + 规则化调度**：`Automation`（通用自动化）通过 trigger/condition/effects 解耦触发、条件与动作，逻辑与调度分离——与 Foundry "Action 调用 Function、Schedule 驱动"及 Watchdog + Action Type 一致。告警仅是动作产物之一，规则引擎本身通用。
 3. **派生属性不落库、聚合对端**：`avgLinks` 跨 `link_instance` 聚合对端 `workHours`，是 Palantir 派生属性的标准形态。
 4. **告警对象落本体可写侧**：生成 `Alert` 实例而非改源数据，符合"动势层(Kinetic)产生新对象"的语义。
 

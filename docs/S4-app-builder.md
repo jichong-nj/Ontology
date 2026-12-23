@@ -1,5 +1,7 @@
 # S4 应用构建子系统 — 需求文档
 
+> 当前实现：通用 Apps（`application` + `/api/apps` + Builder/Runtime）已实现；`ObjectView` / `Dashboard` 仍为设计项。详见 §6 和 [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md)。
+
 > 对标 Palantir：Workshop + Object Views + Slate（裁剪版）
 > 定位：让业务人员用低代码方式，把 S2 的 Ontology 与 S3 的分析结果组装成可操作的业务应用。
 
@@ -24,7 +26,7 @@ S4 是"用起来"的层。它把 Ontology 对象、关系、动作与分析图�
 
 ### 不在范围内
 - ❌ 通用前端框架自由开发（本系统只提供低代码配置）。
-- ❌ 工作流 BPM 引擎（复杂流程归业务系统，本层只触发 S2 Action）。
+- ❌ 工作流 BPM 引擎（本层只触发 S2 Action；复杂流程由独立的 Workflow Builder 承担，S4 不内嵌其编辑器）。
 
 ## 3. 一级功能需求
 
@@ -129,7 +131,7 @@ export interface Dashboard {
 - Runtime：Markdown、Object Table、Metric、Action、Function 五类组件
 - 发布快照（draft / publishedDefinition）与预览稿
 - Runtime 可启用 Scenario：对象/指标/函数读取当前 Scenario/Step，Action 生成 Scenario Step
-- 示例应用：保密业务概览、World Cup 情景分析
+- 示例应用：当前仅有 World Cup 情景分析（`npm run seed:sample-apps` 只创建该应用）
 
 尚未实现：
 

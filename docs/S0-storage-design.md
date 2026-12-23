@@ -1,252 +1,137 @@
-# S0 存储设计总纲
+# S0 存储设计总纲（实现态）
 
-> 决策：**全平台统一使用 PostgreSQL 一种数据库**，不引入独立的图数据库（如 Neo4j）。
-> 适用范围：S1 数据接入与映射、S2 Ontology 内核、S3 分析与探索、S4 应用构建、S5 AI 决策编排、S6 权限与治理 的所有**非实例数据**。
-> 实例数据（对象真实行、关系行）**不存本体层**，由 S1 映射指向的数据中台（数仓/DB/API）提供，本体层只读下推查询。
+> 更新日期：2026-12-23
+> 决策：主存仍统一使用 **PostgreSQL**，不引入独立图数据库。
+> 早期设计中的“本体层不持有实例、零副本虚拟化、S6 审计表、AIP 运行日志表”等表述已被当前实现取代；详见 [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md)。
 
-## 1. 设计原则
+## 1. 当前结论
 
-- **单一事实库**：所有元数据、配置、治理、审计、AI 日志统一落 PG，运维简单，事务一致（契合"暂不需要独立部署运维子系统"的裁剪边界）。
-- **本体层不持有实例数据**：对象/关系的真实数据行通过 S1 `ObjectMapping` 虚拟化地从已治理数据源查出，本体层只存"定义 + 映射规则"。
-- **图拓扑用邻接表表达**：对象类型、关系类型、接口之间的图依赖，用外键 + 关联表表达，深度遍历用 `WITH RECURSIVE` CTE。
-- **抽象可演进**：内核依赖 `MetadataRepository` 接口而非具体 SQL，当前实现为 PG，将来若需图库可加实现而不动上层。
+- `ontology` 库同时存放：
+  - S1 源连接与映射元数据；
+  - S2 元数据、函数/动作、关系类型；
+  - **同步后的对象实例**（`object_write`）和关系实例（`link_instance`）；
+  - S4 Apps、Scenario、Automation、Workflow；
+  - S5 AIP Provider/Model/Agent/Conversation/Message。
+- 业务源库仍是外部 PostgreSQL（示例为 `enterprise_biz`、`bmapp`），以只读方式通过 S1 连接读取。
+- 当前对象实例不是“零副本虚拟化”：同步 API 会把源表行写入 `object_write`；关系同步把边写入 `link_instance`。
+- 没有 Neo4j；图遍历通过 `link_instance` 查询和递归 CTE / 多跳查询完成。
+- S6 RBAC/审计表尚未落地。
+- 当前没有 `object_view`、`dashboard`、`agent_run`、`semantic_search_log` 等旧设计中的表。
 
 ## 2. 存储拓扑
 
 ```
-              ┌─────────────────────────────┐
-              │     Ontology 内核 (S2)       │
-              └──────────────┬──────────────┘
-                             │ 读写定义 / 引用映射
-        ┌────────────────────▼────────────────────┐
-        │            PostgreSQL（单一事实库）         │
-        │  ├ 元数据(图拓扑): object_type / link_type │
-        │  │   / object_interface / action / function│
-        │  ├ 映射配置(S1): source_connection /       │
-        │  │   object_mapping                        │
-        │  ├ 治理(S6): rbac_role / policy /           │
-        │  │   audit_log                             │
-        │  └ AI 日志(S5): agent_run / semantic_log   │
-        └────────────────────┬────────────────────┘
-                             │ 只读下推查询 (SQL)
-        ┌────────────────────▼────────────────────┐
-        │        数据中台（数仓 / DB / API）         │  ← 实例数据，本体层不存储
-        └─────────────────────────────────────────┘
+              ┌───────────────────────────────────────┐
+              │             Ontology API              │
+              └──────────────────┬────────────────────┘
+                                 │
+                 ┌───────────────▼────────────────┐
+                 │        PostgreSQL: ontology     │
+                 │  元数据 + 对象/关系同步副本      │
+                 │  Apps / Scenario / Automation   │
+                 │  Workflow / AIP 会话            │
+                 └───────────────┬────────────────┘
+                                 │ 只读查询
+              ┌──────────────────┴───────────────────┐
+              │ PostgreSQL: enterprise_biz (示例源)   │
+              │ PostgreSQL: bmapp (bm schema 示例源)  │
+              └──────────────────────────────────────┘
 ```
 
-## 3. 核心表结构示意（PostgreSQL）
+## 3. 当前表清单
 
-### 3.1 元数据（图拓扑，对应 S2 类型）
-```sql
--- 对象类型（api_name 全局唯一、不可变；改名=新建版本）
-CREATE TABLE object_type (
-  api_name      TEXT PRIMARY KEY,
-  display_name  TEXT NOT NULL,
-  description   TEXT,
-  properties    JSONB NOT NULL,          -- PropertyDef[]
-  version       INT  NOT NULL,
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+以 `ontology` 库实际表为准：
 
--- 关系类型：source/target 指向 object_type.api_name（图的边）
-CREATE TABLE link_type (
-  api_name      TEXT PRIMARY KEY,
-  display_name  TEXT NOT NULL,
-  source_type   TEXT NOT NULL REFERENCES object_type(api_name),
-  target_type   TEXT NOT NULL REFERENCES object_type(api_name),
-  cardinality   TEXT NOT NULL CHECK (cardinality IN ('one-to-one','one-to-many','many-to-many')),
-  instance_source TEXT NOT NULL CHECK (instance_source IN ('source','managed')),
-  version       INT  NOT NULL
-);
+### 3.1 数据接入（S1）
 
--- 关系实例：本体侧维护的关系行（instance_source='managed' 时由本平台写入；
--- 若为 'source'，则实例由数据中台提供，此处仅缓存/索引，不复制全量）。
-CREATE TABLE link_instance (
-  id           BIGSERIAL PRIMARY KEY,
-  link_type    TEXT NOT NULL REFERENCES link_type(api_name),
-  source_rid  TEXT NOT NULL,   -- 源对象实例标识
-  target_rid  TEXT NOT NULL,   -- 目标对象实例标识
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX ON link_instance (link_type, source_rid);
-CREATE INDEX ON link_instance (link_type, target_rid);
+- `source_connection`：源连接；`connection_meta`、`secret_ref`、`read_only`、status 等。
+- `object_mapping`：兼容保留的映射表；当前对象类型的主要数据来源/字段映射内嵌在 `object_type.properties[].sourceMapping`，源映射型对象类型直接保存 `source_connection_id` / `source_table`。
 
--- 本体可写侧：Action 的写效果（effect.kind='write'）落此处，绝不写回只读源端
-CREATE TABLE object_write (
-  id          BIGSERIAL PRIMARY KEY,
-  object_type TEXT NOT NULL,
-  object_rid  TEXT NOT NULL,
-  patch       JSONB NOT NULL,   -- 写入的属性补丁
-  actor       TEXT NOT NULL,
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+### 3.2 Ontology 元数据与本体（S2）
 
--- 接口与实现（多对多，图的"实现"边）
-CREATE TABLE interface_def (
-  api_name   TEXT PRIMARY KEY,
-  display_name TEXT NOT NULL,
-  properties JSONB NOT NULL,
-  methods    JSONB NOT NULL,          -- InterfaceMethod[]（含方法签名）
-  version    INT  NOT NULL
-);
-CREATE TABLE object_interface (
-  object_api_name    TEXT NOT NULL REFERENCES object_type(api_name),
-  interface_api_name TEXT NOT NULL REFERENCES interface_def(api_name),
-  PRIMARY KEY (object_api_name, interface_api_name)
-);
--- 接口方法的实现映射：对象类型 + 方法 → 具体 OntologyFunction
-CREATE TABLE interface_method_impl (
-  object_api_name TEXT NOT NULL REFERENCES object_type(api_name),
-  interface_api_name TEXT NOT NULL REFERENCES interface_def(api_name),
-  method_api_name TEXT NOT NULL,
-  function_api_name TEXT NOT NULL REFERENCES ontology_function(api_name),
-  PRIMARY KEY (object_api_name, interface_api_name, method_api_name)
-);
+- `object_type`：`api_name`、`display_name`、`description`、`properties JSONB`、`version`、`source_connection_id`、`source_table`、`title_property`、`explore_config`、`child_table_mappings`。
+- `link_type`：两端类型、`source_cardinality/target_cardinality`、`foreign_key`、`primary_key`、`junction_table/source_column/target_column`、`instance_source`。
+- `link_instance`：关系实例（link type、source/target RID）。
+- `object_write`：对象实例当前 patch（object type、RID、patch JSONB、actor、写入时间）。
+- `shared_property`、`value_type`：公共属性/值类型。
+- `interface_def`、`object_interface`、`interface_method_impl`：接口与方法多态绑定。
+- `ontology_function`：函数定义（TS 可执行、Python 仅占位）。
+- `action_type`：动作类型及 `effect`、`preconditions` 等。
+- `validation_issue`：质量/校验问题记录。
 
--- 动作类型 / 函数（含版本）
-CREATE TABLE action_type (
-  api_name TEXT PRIMARY KEY,
-  display_name TEXT NOT NULL,
-  parameters JSONB NOT NULL,
-  validation_rules JSONB NOT NULL,
-  effect JSONB NOT NULL,
-  version INT NOT NULL
-);
-CREATE TABLE ontology_function (
-  api_name TEXT PRIMARY KEY,
-  language TEXT NOT NULL CHECK (language IN ('typescript','python')),
-  entry TEXT NOT NULL,
-  inputs JSONB NOT NULL,
-  outputs JSONB NOT NULL,
-  version INT NOT NULL
-);
+### 3.3 自动化
 
--- 自动化规则（通用规则引擎；条件命中后由 Action 落地，告警仅是动作产物之一）
--- Step 2：表名 alert_rule -> rule；alert_object_type -> target_object_type；
---         function_api_name -> condition_function；新增 trigger(JSONB) 承载 schedule/event 触发器。
-CREATE TABLE rule (
-  api_name TEXT PRIMARY KEY,
-  display_name TEXT NOT NULL,
-  enabled BOOLEAN NOT NULL DEFAULT TRUE,
-  trigger JSONB NOT NULL DEFAULT '{"kind":"schedule","intervalSeconds":60}'::jsonb,
-  condition_function TEXT NOT NULL REFERENCES ontology_function(api_name),
-  action_api_name TEXT NOT NULL REFERENCES action_type(api_name),
-  params JSONB NOT NULL DEFAULT '{}'::jsonb,
-  target_object_type TEXT NOT NULL,
-  version INT NOT NULL DEFAULT 1
-);
+- `automation`：自动化定义（trigger、condition/condition_function、effects、execution、target_object_type 等）。
+- `automation_run`：运行历史（状态、触发上下文、命中数、effect 结果、链信息、耗时）。
+- `automation_staged_effect`：人工确认暂存的 effect、flagged 项和处理状态。
+- `notification`：站内通知。
+
+> `schema.sql` 中仍有历史 `alert_rule` DDL；当前运行时 Automation 使用 `automation` 等表。
+
+### 3.4 应用/场景/工作流
+
+- `application`：应用定义、草稿/发布定义、状态、创建人、发布时间。
+- `scenario`、`scenario_step`、`scenario_edit`、`scenario_metric_snapshot`：场景沙盒/分支/指标快照。
+- `workflow`、`workflow_run`、`workflow_version`：工作流、运行记录、发布/回滚版本。
+
+### 3.5 AI（S5）
+
+- `aip_provider`、`aip_model`、`aip_agent`：Provider / Model / Agent 配置与默认模型。
+- `aip_conversation`：会话；包含自动压缩字段 `context_summary`、`compacted_through_message_id`、`compacted_at` 和 `session_stats`。
+- `aip_message`：消息正文与 timeline JSON。
+
+### 3.6 未落地表（设计项）
+
+- `rbac_role`、`policy`、`audit_log`：S6 设计项，当前无运行时。
+- `object_view`、`dashboard`：S4 设计项；当前只有通用 `application`。
+- `agent_run`、`semantic_search_log`：旧 S5 设计中的日志表；当前会话在 `aip_conversation` / `aip_message`，没有独立运行日志/语义搜索日志表。
+
+## 4. RID、同步与关系语义
+
+- 对象 RID：`${objectType}:${源主键值}`；当前主键来源由同步时的源表主键或对象属性的 `required` 源映射推导，**不支持自选主键属性**。
+- 对象实例：`object_write` 保存最新 patch；同一 `object_type + object_rid` 是一行最新状态，同步/动作会覆盖写入。
+- 关系实例：`link_instance` 保存 `source_rid/target_rid`。
+- 关系来源：
+  - 外键模式：`foreignKey`（源表持有外键的列）→ 目标 RID；
+  - 中间表模式：`junction_table` + `source_column` / `target_column`；
+  - `instance_source` 仍区分 `source` / `managed`；当前同步 API 默认生成 source 型关系。
+- 关系同步默认使用源连接配置中的 schema（例如 `bm`），不写死 `public`。
+
+## 5. 凭据与安全边界
+
+- 当前是单租户、内部可信原型；没有运行时 RBAC、对象级策略、审计日志。
+- 源连接 `connection_meta` 在演示环境中可包含数据库连接参数/密码；`secret_ref` 字段保留但未接 Vault。
+- `object_write` / `link_instance` 是本体层的实例副本，源库只读。
+
+## 6. 初始化
+
+当前 `npm run db:init` 执行：
+
+```text
+schema.sql
+scenario.sql
+application.sql
+aip-compaction.sql
+aip-conversation-stats.sql
+automation.sql
+packages/workflow-builder/sql/schema.sql
 ```
 
-### 3.2 映射配置（S1，只读接入 + 对象↔源映射）
-```sql
-CREATE TABLE source_connection (
-  id            TEXT PRIMARY KEY,
-  display_name  TEXT NOT NULL,
-  kind          TEXT NOT NULL CHECK (kind IN ('database','warehouse','api','file')),
-  read_only     BOOLEAN NOT NULL DEFAULT TRUE,   -- 强制只读
-  connection_meta JSONB NOT NULL,
-  secret_ref    TEXT NOT NULL,                   -- 指向密钥库，非明文
-  status        TEXT NOT NULL,
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+迁移/初始化文件位于：
 
-CREATE TABLE object_mapping (
-  id                   TEXT PRIMARY KEY,
-  object_type          TEXT NOT NULL REFERENCES object_type(api_name),
-  source_connection_id TEXT NOT NULL REFERENCES source_connection(id),
-  source_table         TEXT NOT NULL,
-  field_mappings       JSONB NOT NULL,           -- {property, sourceColumn}[]
-  incremental_meta     JSONB NOT NULL,
-  quality_status       TEXT NOT NULL,
-  created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-```
+- `packages/ontology-core/sql/`
+- `packages/workflow-builder/sql/`
 
-### 3.3 应用定义存储（S4，配置型数据）
-```sql
-CREATE TABLE application (
-  id TEXT PRIMARY KEY,
-  display_name TEXT NOT NULL,
-  pages JSONB NOT NULL,
-  allowed_roles JSONB NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE TABLE object_view (
-  id TEXT PRIMARY KEY,
-  object_type TEXT NOT NULL,
-  panels JSONB NOT NULL
-);
-CREATE TABLE dashboard (
-  id TEXT PRIMARY KEY,
-  display_name TEXT NOT NULL,
-  widgets JSONB NOT NULL,
-  refresh_interval_sec INT
-);
-```
+运营时还需要为目标源库配置只读连接，再创建带 `sourceTable` / `sourceMapping` 的对象类型并手动同步。
 
-### 3.4 治理与审计（S6）
-```sql
-CREATE TABLE rbac_role (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-CREATE TABLE policy (
-  id TEXT PRIMARY KEY,
-  object_type TEXT NOT NULL,
-  role_id TEXT NOT NULL REFERENCES rbac_role(id),
-  permissions JSONB NOT NULL            -- 读/写/执行 + 行级条件
-);
-CREATE TABLE audit_log (
-  id BIGSERIAL PRIMARY KEY,
-  actor TEXT NOT NULL,
-  action TEXT NOT NULL,
-  target TEXT NOT NULL,
-  occurred_at TIMESTAMPTZ NOT NULL DEFAULT now()
-) PARTITION BY RANGE (occurred_at);     -- 审计按时间分区，冷热分离
-```
-
-### 3.5 AI 日志（S5）
-```sql
-CREATE TABLE agent_run (
-  id TEXT PRIMARY KEY,
-  agent_spec JSONB NOT NULL,
-  steps JSONB NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE TABLE semantic_search_log (
-  id BIGSERIAL PRIMARY KEY,
-  query TEXT NOT NULL,
-  ontology_context JSONB NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-```
-
-## 4. 图遍历示例（递归 CTE 替代 Cypher）
-
-查"修改接口 `Locatable` 会影响哪些对象类型"：
-```sql
-WITH RECURSIVE impacted AS (
-  SELECT object_api_name FROM object_interface WHERE interface_api_name = 'Locatable'
-)
-SELECT * FROM impacted;
-```
-多层级继承/关系链可继续 `UNION` 展开，规模小（万级）性能无忧。
-
-## 5. 关键约定
-
-1. **派生属性不落库**：`derived=true` 的属性按 `reducer` 实时计算，避免双写不一致。
-2. **权限在数据出口生效**：S6 policy 在查询下推前注入 WHERE 条件，而非读取后过滤。
-3. **版本化**：沿用 `api_name + version` 对齐元数据与关系，保证定义+关系一起提交（事务）。
-4. **凭据不落地明文**：`source_connection.secret_ref` 仅存引用，真实密钥由基础设施层（如 Vault）托管，S6 只负责引用与访问控制（S6 自身不托管密钥，见 S6 边界）。
-5. **实例数据零副本**：本体层对实例的访问全部经 `ObjectMapping` 翻译成源方言 SQL（SparkSQL/PG/ClickHouse），只读。
-
-## 6. 与 Palantir 的存储取舍
+## 7. 与 Palantir 的存储取舍
 
 | Palantir | 本系统 |
 |---|---|
-| Foundry 多存储（数据集/图/对象存储） | ✅ 统一 PG 单一事实库 |
-| Ontology 元数据可落专用存储 | ✅ PG 邻接表表达图拓扑 |
-| 独立图数据库（大规模图遍历） | ⚠️ 裁剪；递归 CTE 满足当前规模 |
-| 实例数据集独立存储 | ✅ 实例仍由数据中台持有，本体层虚拟化 |
+| 多存储（数据集/图/对象存储） | 统一 PostgreSQL 主库 |
+| Ontology 元数据与关系图 | PostgreSQL JSONB + 邻接表 `link_instance` |
+| 独立图数据库 | 未引入；当前规模足够 |
+| 实例零副本/虚拟化 | **当前为同步副本**；源端只读 |
+| 生产级权限/审计 | 设计目标，尚未实现 |
 
-> 结论：统一 PG 在"企业数据分析/决策"场景下足够，且显著降低运维成本；仅当未来出现亿级图边/复杂图算法需求时，再评估引入图扩展（Apache AGE）或专用图库。
+> 当前架构优先保证“可运行、可演示、可迭代”；生产化还需要补权限、审计、同步调度、函数隔离和实例版本治理。

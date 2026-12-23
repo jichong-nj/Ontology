@@ -1,4 +1,6 @@
-# S2 Ontology 内核子系统 — 需求文档
+# S2 Ontology 内核子系统 — 需求与实现文档
+
+> 实现基线：2026-12-23。本文保留设计目标，当前实现状态见 [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md)。
 
 > 对标 Palantir：Ontology（Object Types / Link Types / Action Types / Functions / Interfaces）
 > 定位：**本平台的核心与单一事实来源**。所有上层子系统（分析、应用、AI、治理）都读写同一份 Ontology 元数据。
@@ -20,7 +22,7 @@ S2 是平台的语义中枢。它把现实世界的实体与关系建模为**对
 - 存储：**元数据统一存 PostgreSQL（邻接表表达图拓扑）**，不引入独立图库。详见 `S0-storage-design.md`。
 
 ### 不在范围内
-- ❌ 对象实例的批量计算（由 S1 映射 + 查询层处理，实例数据在数据中台）。
+- ❌ 对象实例的批量计算（S1 负责接入/映射，实例同步与查询由 Ontology 实例层处理）。
 - ❌ UI 渲染逻辑（由 S3/S4 负责）。
 
 ## 3. 一级功能需求
@@ -34,8 +36,8 @@ S2 是平台的语义中枢。它把现实世界的实体与关系建模为**对
 **规则**：
 - `apiName` 全局唯一、不可变（改名=新建版本）。
 - 属性变更走版本管理，旧版本可追溯。
-- 必须至少关联一个 S1 映射才能实例化。
-- **发布门禁（与 S1 协同）**：对象类型发布到可用状态（非 `draft`）时，其关联的所有 `ObjectMapping` 的 `qualityStatus` 不得为 `failed`；严重不一致由 S1 标记，S2 在发布环节校验拦截（责任方：S1 负责质量标记与阻断信号，S2 负责实例化/发布时校验）。
+- 可以是**源映射型**（绑定 `sourceConnectionId/sourceTable` + 属性 sourceMapping）或**平台实例型**（无源表，例如 Alert、Scenario 生成对象）。
+- 对象类型当前没有独立发布状态机；S1 的 `qualityStatus` 是映射质量信号，当前未作为 S2 发布门禁阻断对象创建。
 
 ### F2.2 关系类型建模
 **用户故事**：作为建模师，我想定义"客户-下单-订单"的关系，让对象间可互相关联分析。
@@ -47,7 +49,7 @@ S2 是平台的语义中枢。它把现实世界的实体与关系建模为**对
 - 两端必须是已存在的 `ObjectType`。
 - 支持多对多、一对多基数声明。
 - 关系实例来源 `instanceSource`：
-  - `'source'`：实例来自数据中台源表，需在 S1 额外配置关系映射（经 `link_instance` 缓存/索引，不复制全量）；
+  - `'source'`：关系通过源表映射同步，经 `link_instance` 保存/索引；
   - `'managed'`：实例由本平台在 `link_instance` 表中维护（如用户标注的关联）。
 
 ### F2.3 属性与派生属性
@@ -80,8 +82,8 @@ S2 是平台的语义中枢。它把现实世界的实体与关系建模为**对
 **输出**：`ActionType` 记录。
 
 **规则**：
-- 动作执行受 S6 权限约束。
-- 校验失败阻断执行，并留审计（见 S6）。
+- 设计目标：动作执行受 S6 权限约束、校验失败阻断并留审计；**当前 S6 运行时未实现**。
+- 当前已实现 Action 前置校验 `preconditions`（requiredProperty / minValue / maxValue / notEmpty）；不满足的对象会被跳过并在结果中标注。
 - 动作效果 `effect`：`function` 调用一个 `OntologyFunction`；`write` 写入**本体侧可写表 `object_write`**（见 S0），**绝不写回只读的映射源端**（源端只读，见 S1）。
 
 ### F2.6 函数（业务逻辑）
@@ -91,7 +93,7 @@ S2 是平台的语义中枢。它把现实世界的实体与关系建模为**对
 **输出**：`OntologyFunction` 记录。
 
 **规则**：
-- 函数在隔离沙箱中执行，限制资源与 IO。
+- 函数在 `TypeScriptFunctionSandbox` 中执行；当前实现使用 `new Function`，**不是真正的进程/资源隔离**（生产化待补）。
 - 可被 Action / 派生属性 / S5 智能体调用。
 - **运行时分期决策**：第一期 `FunctionSandbox` 仅执行 `language: 'typescript'`；`language: 'python'` 仅保留 `OntologyFunction.language` 枚举占位与 `resolve` 可见性，`invoke` 暂不可执行（沙箱对 python 返回"未实现"）。第二期再评估接入 Python 进程隔离运行时（如独立 worker / gRPC 子进程）。
 
@@ -104,29 +106,37 @@ S2 是平台的语义中枢。它把现实世界的实体与关系建模为**对
 **规则**：
 - 引擎先经 `MetadataRepository.resolveInterfaceMethod` 做多态解析，再经 `FunctionSandbox` 隔离执行。
 - 解析失败（未绑定实现）返回明确错误，不静默 fallback。
-- 执行全程受 S6 权限约束（调用前校验调用方对该对象/方法的权限）。
+- 设计目标：执行全程受 S6 权限约束（调用前校验调用方对该对象/方法的权限）；**当前实现未接入运行时 RBAC**。
 - S5 智能体可仅调用 `resolve` 做步骤规划，再决定是否 `invoke` 执行。
 
 ### F2.8 通用自动化规则（规则引擎 / 可观测）
 **用户故事**：作为治理运营，我想配置一条「自动化规则」——周期性（或事件触发，Step 2）调用某个**可配置的条件评估函数**判断对象是否满足条件；当满足条件时，调用某个**可配置的动作**落地（如生成告警对象、写属性、发通知），从而把"评估 + 发现 + 落地"自动化。
 
-**输入**：`rule`（通用规则存储）（`apiName`、`enabled`、`trigger`、`conditionFunction`、`actionApiName`、`params`、`targetObjectType`）。`trigger` 支持 `schedule`（周期轮询）与 `event`（对象写入事件触发，Step 2 新增）。
+**输入**：`automation`（通用自动化存储）（`apiName`、`enabled`、`trigger`、`conditionFunction`/`condition`、effects、execution、`targetObjectType` 等）。`trigger` 支持 schedule（interval/cron）与 event（对象写入事件，可带 changeTypes/changeFields）。
 **输出**：在 `object_write` 写入动作产物对象（当前为 `Alert`，但动作可扩展为其他类型 / 通知 / 审批）。
 
 **规则**：
 - `conditionFunction` 与 `actionApiName` 均通过 `apiName` 解耦引用，逻辑与调度分离，可热替换（对标 Foundry Ontology 的 Functions + Actions + Scheduling，以及 Watchdog + Action Type）。
-- 调度器 `RuleScheduler` 按 `trigger` 决定触发方式：schedule 类按 `intervalSeconds` 节流轮询；event 类由对象写入事件 `handleObjectWrite` 驱动；`enabled=false` 的规则被跳过。
+- 调度器 `RuleScheduler` 按 `trigger` 决定触发方式：schedule 按 interval 或 5 字段 cron 轮询；event 由 ChangeBus 对象写入事件驱动；支持多 effect、级联防护、运行历史、通知和 staged effects 审批。
 - 条件函数返回形如 `{ flagged: [{rid, ...}] }` 的命中集合；调度器提取命中项后调用 `actionApiName` 落地。告警仅是 `createDimissionAlert` 这一 Action 的产物，规则本身不绑定"告警"语义。
 - 源端只读，动作产物只写本体可写侧 `object_write`。
 - 详见 `docs/RULE-ENGINE-DESIGN.md`。
 
-### 实现状态（截至 2026-08-11）
-- ✅ 派生属性：支持 `countLinks`（部门人数）、`avgLinks`（部门平均上班时间）算子，配置即生效（`Department.employeeCount` / `Department.avgWorkHours`）。
-- ✅ 离职风险函数 `evaluateDimissionRisk`：按部门计算平均上班时间，低于阈值（默认 80%）置 `Employee.dimissionRisk=true`。
-- ✅ 告警规则 `dimissionRiskRule` + 动作 `createDimissionAlert`：后台定时（60s）巡检，命中后生成 `Alert` 对象（已实现端到端，含 9 项 e2e 测试）。
-- ✅ 派生属性 API：`GET /api/s2/object-types/:apiName/derived/:propApiName?rid=`
-- ✅ 函数触发 API：`POST /api/s2/functions/:fnApiName/invoke`
-- ✅ 规则 API：`GET /api/s2/rules`、`POST /api/s2/rules`、`POST /api/s2/rules/run`、`GET /api/s2/alerts`
+### F2.9 值类型与共享属性
+
+- **Value Type**：跨对象复用的语义类型 + 枚举/范围/正则约束；`POST /api/s2/value-types` 等 CRUD，属性通过 `valueType` 引用。
+- **Shared Property**：跨对象复用的属性元数据；`POST /api/s2/shared-properties` 创建，支持 apply/convert；属性通过 `sharedRef` 引用，未覆盖字段随共享定义同步。
+- 当前 AIP 工具已可创建/更新值类型与共享属性；服务端校验 `valueType/sharedRef` 引用存在。
+
+### 实现状态（截至 2026-12-23）
+- ✅ 对象/关系/值类型/共享属性/接口/函数/动作已实现。
+- ✅ 源映射型对象/关系支持手动全量同步（对象 `object_write`、关系 `link_instance`）。
+- ✅ 函数：TypeScript 可执行，Python 仅占位；沙箱为 `new Function`，非生产级隔离。
+- ✅ 派生属性：`computeDerived` 实时聚合 `link_instance`；函数/表达式/链接聚合口径。
+- ✅ 自动化：`automation` 表（含 trigger/cron/event/multi-effect/staged effects/run history/notification），旧 `/api/s2/rules` 路由保留兼容。
+- ✅ 接口方法运行时：`DefaultInterfaceMethodEngine` + `interface_method_impl`。
+- ⚠️ S6 权限/审计未实现；对象类型版本管理目前是字段 `version`，不等于完整评审/迁移流程。
+- ⚠️ 当前实例为同步副本（`object_write`），不是零副本虚拟化。
 
 ## 4. 接口契约
 

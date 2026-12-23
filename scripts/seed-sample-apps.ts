@@ -1,28 +1,11 @@
-// Seed/re-sync the two sample applications built through the generic Apps
-// framework. Safe to rerun: existing apps are matched by name and updated.
+// Seed/re-sync the World Cup sample application built through the generic Apps
+// framework. Safe to rerun: the app is matched by name and updated.
 import { Pool } from 'pg';
 import { ApplicationService } from '@ontology/ontology-core';
 
 const META_URL = process.env.META_DATABASE_URL || 'postgresql://ontology:ontology@localhost:5432/ontology';
 const pool = new Pool({ connectionString: META_URL });
 const service = new ApplicationService(pool);
-
-const overviewApp = {
-  name: '保密业务概览（示例应用）',
-  description: '由 Apps Builder 配置的通用业务应用：Markdown + 指标卡 + 对象列表。',
-  definition: {
-    version: 1,
-    scenarioEnabled: false,
-    pages: [{
-      id: 'page-overview', name: '总览', widgets: [
-        { id: 'w-md-1', type: 'markdown', title: '', width: 'full', config: { content: '# 保密业务概览\n\n这个应用完全通过 **Apps Builder** 的页面 + 组件配置生成，不包含任何前端硬编码。' } },
-        { id: 'w-metric-1', type: 'metric', title: '机构总数', width: 'half', config: { objectType: 'Organization', aggregation: 'count', property: '', filter: [] } },
-        { id: 'w-metric-2', type: 'metric', title: '人员总数', width: 'half', config: { objectType: 'Person', aggregation: 'count', property: '', filter: [] } },
-        { id: 'w-table-1', type: 'object-table', title: '机构列表', width: 'full', config: { objectType: 'Organization', columns: ['orgName', 'orgType', 'orgHierarchy', 'orgAddress'], filter: [], pageSize: 20 } },
-      ],
-    }],
-  },
-};
 
 const worldCupApp = {
   name: 'World Cup 情景分析（示例应用）',
@@ -58,7 +41,6 @@ async function ensureApp(def: { name: string; description: string; definition: a
 }
 
 try {
-  await ensureApp(overviewApp);
   await ensureApp(worldCupApp);
   console.log('[sample-apps] 完成');
 } finally {

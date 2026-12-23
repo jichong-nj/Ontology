@@ -1,65 +1,90 @@
-# S7 技术栈选型
+# S7 技术栈选型（当前实现）
 
-> 本文档固化平台开发期的语言与框架决策，作为 S1~S6 落地的工程约束。
+> 更新日期：2026-12-23
+> 本文记录当前代码实际采用的工程栈；早期设计中的 Fastify/NestJS/Bun/Prisma/zod 等选型未采用。
 
 ## 1. 总体原则
 
-- **后端与类型层统一 TypeScript**：所有子系统服务、核心类型（`packages/ontology-core`）均用 TS，前后端共享类型契约，避免重复定义。
-- **数据库统一 PostgreSQL**：图拓扑以邻接表 + `WITH RECURSIVE` CTE 表达，不引入 Neo4j（详见 S0）。
-- **前端框架：Vue 3**（团队熟悉度优先）。后端类型层与前端框架无关，仍可直引 `packages/ontology-core` 的 `types.ts`。
+- **后端与类型层统一 TypeScript**：核心类型在 `packages/ontology-core`，前后端共享类型定义。
+- **数据库统一 PostgreSQL**：统一 `ontology` 元数据/实例库；示例业务源库 `enterprise_biz`、`bmapp` 是只读 PostgreSQL 源。图结构使用邻接表 + SQL 聚合，不引入 Neo4j。
+- **前端使用 Vue 3**：Element Plus + Pinia + Vite。
+- **单仓库 npm workspaces**：不是 pnpm workspace。
 
 ## 2. 后端技术栈
 
-| 维度 | 选型 | 说明 |
+| 维度 | 当前选型 | 说明 |
 |---|---|---|
-| 语言 | TypeScript | 与前端同源，类型复用 |
-| 运行时 | Node.js / Bun | 优先 Bun（启动快、原生 TS） |
-| 服务框架 | Fastify 或 NestJS | Fastify 轻量；NestJS 模块化适合多子系统 |
-| ORM/查询 | drizzle 或 Prisma + `pg` | 统一 PG，邻接表手写 CTE |
-| 校验 | zod | schema 可前后端共享 |
-| 函数沙箱 | 第一期仅 TypeScript（见 §4） | `@isolated-vm` 或 VM 隔离 |
+| 语言 | TypeScript | 后端、类型包、脚本统一 TS |
+| 运行时 | Node.js ≥ 18 | 不使用 Bun |
+| 服务框架 | **Express 4** | 不是 Fastify/NestJS |
+| 开发运行 | `tsx watch` | 开发脚本 `apps/server` 的 `dev` 为 `tsx watch src/index.ts` |
+| 生产运行 | `tsx src/index.ts` | `apps/server` 的 `start` |
+| 数据库访问 | **`pg` + 手写 SQL** | 没有 Prisma/Drizzle |
+| 校验 | 手写业务校验 | 没有 zod schema 运行时 |
+| 函数沙箱 | `new Function` + 受限注册 | 仅 TypeScript；Python 仅占位；**没有真正进程/资源隔离** |
+| 自动化 | `RuleScheduler` | interval/cron 轮询 + ChangeBus 事件触发 |
+| Workflow | `workflow-builder` 包 | 图执行、版本、运行历史 |
+| MCP | `@modelcontextprotocol/sdk` | Streamable HTTP + stdio 桥 |
+| 语音识别 | `sherpa-onnx-node` | 本地 SenseVoice + Silero VAD |
+| 关系库 MySQL 源 | `mysql2` | 仅源连接读取；主元数据仍为 PostgreSQL |
+| 测试 | Vitest / Node QA 脚本 / Playwright | 见根目录 scripts |
 
-## 3. 前端技术栈（Vue 3）
+## 3. 前端技术栈
 
-| 维度 | 选型 | 说明 |
+| 维度 | 当前选型 | 说明 |
 |---|---|---|
-| 框架 | Vue 3（Composition API）+ Vite + TS | 团队熟悉 |
-| 状态 | Pinia | 全局状态 |
-| 数据请求 | TanStack Query（Vue 适配版） | 服务端缓存 |
-| UI 组件 | Element Plus 或 Naive UI | 企业后台表格/表单开箱即用 |
-| 样式 | Tailwind CSS（可选） | 配合 shadcn-vue |
-| 表单 | VeeValidate + zod | 校验与后端 schema 对齐 |
+| 框架 | **Vue 3** + Vite 5 + TypeScript | Composition API |
+| UI | **Element Plus** | 不是 Naive UI |
+| 状态 | **Pinia** | 用于全局状态 |
+| 请求 | **axios** | 不是 TanStack Query |
 | 路由 | Vue Router v4 | |
-| 图谱可视化 | **框架无关图库优先** | 见 §5 |
+| 图表 | **ECharts / vue-echarts** | 属性图表、应急关系图 |
+| Markdown | `markdown-it` | AIP Chat 渲染 |
+| 工作流编辑器 | `@vue-flow/core` | 仅 Workflow Builder 使用图编辑画布 |
+| 样式 | 自定义 CSS + Element Plus | 不使用 Tailwind |
+| 表单校验 | Element Plus 表单 + 手写规则 | 不使用 VeeValidate/zod |
 
-## 4. 函数运行时分期决策（已对齐 S2 F2.6 / S5 F5.2）
+## 4. 函数运行时分期决策
 
-- `OntologyFunction.language` 枚举保留 `'typescript' | 'python'`。
-- **第一期**：`FunctionSandbox` 仅执行 `language: 'typescript'`；`python` 仅占位——`resolve` 可见（智能体可规划），`invoke`/沙箱执行返回"未实现"。
-- **第二期**：评估接入 Python 进程隔离运行时（独立 worker / gRPC 子进程）。
+- `OntologyFunction.language` 保留 `typescript` 和 `python` 枚举；
+- 一期只执行 TypeScript；Python 仅占位，`invoke`/执行返回未实现；
+- 当前 `TypeScriptFunctionSandbox` 使用 `new Function`，**不是生产级隔离**；生产应替换为 `@isolated-vm`、worker 或独立进程。
 
-## 5. 图谱可视化选型
+## 5. 图与可视化
 
-前端偏好 Vue，故不依赖 React 独占的 React Flow，改为：
+- 本体图拓扑：PostgreSQL `link_instance` 邻接表；
+- 关系图谱：前端 ECharts Graph（应急等页面）和对象链接查询 API；
+- 工作流图编辑：`@vue-flow/core`；
+- 没有 Neo4j / G6 / Cytoscape 运行时依赖。
 
-- **首选框架无关图库**：AntV G6 或 Cytoscape.js（Vue/React 通用，更适合大规模本体图）。
-- **若需 Vue 原生**：`@vue-flow/core`（API 对齐 React Flow，适合中小规模编辑场景）。
-
-> 图谱层选框架无关库可进一步降低对前端框架的绑定风险。
-
-## 6. 工作区结构（pnpm workspace）
+## 6. 工作区结构（npm workspaces）
 
 ```
 ontology/
-├── docs/                 # S1~S7 需求/设计文档
+├── docs/
 ├── packages/
-│   ├── ontology-core/    # S2 核心类型（前后端共享）
-│   ├── data-integration/
-│   ├── analysis-explorer/
-│   ├── app-builder/
-│   ├── ai-orchestration/
-│   └── governance/
-└── apps/
-    ├── web/              # Vue 3 前端
-    └── server/           # TS 后端服务
+│   ├── ontology-core/       # 类型、元数据仓库、函数沙箱、Automation、Application、Scenario
+│   ├── data-integration/    # S1 源连接/映射/探测
+│   ├── ai-orchestration/    # LLM 网关、AIPAgent、工具
+│   ├── workflow-builder/    # Workflow 引擎
+│   ├── emergency-response/  # 应急响应领域服务
+│   ├── enterprise-biz/      # 旧人事域示例
+│   ├── analysis-explorer/   # 契约占位
+│   ├── app-builder/         # 契约占位
+│   └── governance/          # 契约占位
+├── apps/
+│   ├── server/              # Express 聚合服务（4000）
+│   └── web/                 # Vue 3 前端（5173）
+├── scripts/                 # seed / sync / QA
+└── package.json
 ```
+
+## 7. 选型取舍
+
+- 原型阶段优先“少依赖、可直接运行”：Express + raw `pg` + Vite + Element Plus；
+- 没有采用 Fastify/NestJS/Bun/Prisma 等替代方案；
+- 如果进入生产，优先补：
+  1. 函数执行隔离与超时；
+  2. S6 RBAC/审计；
+  3. 前端查询缓存/状态管理规范化；
+  4. 数据库迁移体系（当前主要靠 SQL 文件和手工执行）。

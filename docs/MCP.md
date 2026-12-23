@@ -142,4 +142,4 @@ headers: Authorization: Bearer <MCP_TOKEN>   # 如已设置
 node -e "import('@modelcontextprotocol/sdk/client/index.js').then(async ({Client})=>{const {StreamableHTTPClientTransport}=await import('@modelcontextprotocol/sdk/client/streamableHttp.js');const c=new Client({name:'t',version:'1'});await c.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:4000/mcp')));const r=await c.listTools();console.log(r.tools.length, r.tools.map(t=>t.name).join(','));await c.close();})"
 ```
 
-当前实测结果：`tools/list` 返回 37 个工具（未启用 `sql`），调用 `list_object_types` 正常返回 Ontology 对象类型。
+当前实测结果：`tools/list` 返回 41 个工具（未启用 `sql`），调用 `list_object_types` 正常返回 Ontology 对象类型。

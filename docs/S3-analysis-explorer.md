@@ -104,15 +104,21 @@ export interface GraphExploreSpec {
 
 ## 5. 实现状态（实际路由）
 
-S3 分析与探索**已实现**（`apps/server/src/index.ts` 的 `/api/s2/explore/*` + 前端 `Overview.vue` / `AlertsPage.vue`，图表用 ECharts），设计文档中的 `/api/s3/*` 示意路径已被 `/api/s2/explore/*` 取代：
+S3 分析与探索**已实现**（`apps/server/src/index.ts` 的 `/api/s2/explore/*` + 前端 `pages/s2/Explore.vue` / `ObjectTypeDetail.vue` / `AlertsPage.vue`，图表用 ECharts），设计文档中的 `/api/s3/*` 示意路径已被 `/api/s2/explore/*` 取代：
 
-- **对象浏览/搜索**：`GET /api/s2/explore/objects/:type`（实例列表 + 过滤）、`GET /api/s2/explore/object/:type/:rid`（单实例详情）。
-- **图谱探索**：`GET /api/s2/explore/links/:type/:rid`（对象关联关系，按 `link_instance` 双向遍历，限制跳数防爆）。
-- **聚合/直方图**：`GET /api/s2/explore/aggregate`（属性聚合 count/avg/sum）、`GET /api/s2/explore/histogram`（数值属性直方图，ECharts 渲染）。
+- **对象浏览/搜索**：
+  - `GET /api/s2/explore/instances/:objectType`（实例列表 + 过滤/分页）
+  - `GET /api/s2/explore/instances/:objectType/query`（查询）
+- **关系/图谱**：
+  - `GET /api/s2/explore/object/:objectType/:objectRid/links`（对象关联关系；按 `link_instance` 双向遍历）
+- **聚合/直方图**：
+  - `GET /api/s2/explore/:objectType/aggregate`
+  - `GET /api/s2/explore/:objectType/histogram`
 - **派生属性**：`GET /api/s2/object-types/:t/derived/:p`（`computeDerived` 实时聚合 `link_instance`）。
-- **前端**：`Overview.vue` 提供对象检索与属性聚合视图；`AlertsPage.vue` 展示告警对象与离职风险分布（人事域示例）。
+- **前端**：`pages/s2/Explore.vue` 提供对象选择、过滤、图表与实例查看；对象类型详情关联探索配置；`AlertsPage.vue` 展示告警对象与风险分布。
+- **数据范围**：源映射型对象/关系需先通过同步 API 写入 `object_write` / `link_instance`，探索页读取同步后的本体实例。
 
-> 注：对象集对比、自由画布式分析（Quiver）未实现；地图（Map）按设计确认暂不做。
+> 注：对象集对比、自由画布式分析（Quiver）未实现；地图（Map）按设计确认暂不做；没有独立 `/api/s3/*` 路由。
 
 ## 5. 对比 Palantir 的裁剪说明
 
