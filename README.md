@@ -160,7 +160,7 @@ npm run seed:world-cup          # World Cup 模型/数据
 npm run seed:sample-apps        # 当前只创建 World Cup 示例应用
 npm run seed:emergency          # 应急响应示例
 npm run seed:emergency-workflow # 应急 + 工作流示例
-npm run sync:all                # 按现有对象类型/关系类型做同步
+npm run sync:all                # 同步所有源映射对象类型（当前不含关系类型）
 ```
 
 ### 7. 测试
