@@ -217,14 +217,25 @@ export class DataSyncService {
         result = await this.runLink(cfg.targetApiName);
       }
       const nextCursor = cfg.mode === 'incremental' ? (result.nextCursor ?? cfg.lastCursor) : null;
+      const relatedLinks = Array.isArray((result as any).relatedLinks) ? (result as any).relatedLinks : [];
+      const relatedErrors = relatedLinks
+        .filter((x: any) => !x.ok)
+        .map((x: any) => `${x.apiName}: ${x.error || '未知错误'}`);
+      const warning = relatedErrors.length ? `关联关系重建失败（${relatedErrors.join('; ')}）` : null;
       const { rows } = await this.pool.query(
-        `UPDATE data_sync_config SET last_status='succeeded', last_error=NULL,
-           last_read=$2, last_written=$3, last_skipped=$4, last_duration_ms=$5,
-           last_cursor=$6, updated_at=now() WHERE id=$1 RETURNING *`,
-        [id, result.read ?? 0, result.written ?? 0, result.skipped ?? 0,
+        `UPDATE data_sync_config SET last_status=$2, last_error=$3,
+           last_read=$4, last_written=$5, last_skipped=$6, last_duration_ms=$7,
+           last_cursor=$8, updated_at=now() WHERE id=$1 RETURNING *`,
+        [id, relatedErrors.length ? 'partial' : 'succeeded', warning,
+         result.read ?? 0, result.written ?? 0, result.skipped ?? 0,
          result.elapsedMs ?? (Date.now() - started), nextCursor],
       );
-      return { ok: true, result, config: rowToConfig(rows[0]) };
+      return {
+        ok: relatedErrors.length === 0,
+        result,
+        ...(warning ? { error: warning } : {}),
+        config: rowToConfig(rows[0]),
+      };
     } catch (e: any) {
       const { rows } = await this.pool.query(
         `UPDATE data_sync_config SET last_status='failed', last_error=$2,

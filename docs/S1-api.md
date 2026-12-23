@@ -58,7 +58,7 @@ object_type.properties[].sourceMapping
 | `previewSourceTable(conn, {schema, table, limit, offset})` | 预览数据 |
 | `listSourceTableNames(conn, schema='public')` | 仅表名 |
 | `readSourceTable(conn, {schema, table, limit})` | 读取行（用于全量同步） |
-| `readSourceTableSince(conn, {schema, table, cursorColumn, after, limit})` | 按游标读取增量批次 |
+| `readSourceTableSince(conn, {schema, table, cursorColumn, after, limit})` | 按游标读取增量批次；返回数据行和源表原始游标文本 |
 
 ## 4. MappingService 实际方法
 
@@ -105,6 +105,8 @@ class MappingService {
 POST /api/s2/object-types/:apiName/sync
 POST /api/s2/link-types/:apiName/sync
 ```
+
+对象同步成功后会返回 `relatedLinks`，并自动重建以该对象为 `sourceType` 的源关系；关系重建失败时对象同步仍成功，但结果中对应项为 `ok:false`。
 
 ## 6. 前端
 

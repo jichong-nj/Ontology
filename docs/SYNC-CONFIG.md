@@ -21,7 +21,7 @@
 | `batch_size` | 增量每批读取行数，1–50000 |
 | `enabled` | 是否启用定时调度 |
 | `last_run_at` | 上次运行开始时间 |
-| `last_status` | `running` / `succeeded` / `failed` |
+| `last_status` | `running` / `succeeded` / `failed` / `partial` |
 | `last_read/written/skipped` | 上次读取/写入/跳过数量 |
 | `last_cursor` | 增量游标，下一次 `> last_cursor` |
 | `last_error` | 上次失败原因 |
@@ -41,7 +41,7 @@
 
 - 配置 `cursor_column`（必须存在于源表）；
 - 每次只读取 `cursor_column IS NOT NULL AND cursor_column > last_cursor` 的行，按游标升序，最多 `batch_size` 行；
-- 写入后把 `last_cursor` 更新为本次最后一行的游标；
+- 写入后把 `last_cursor` 更新为本次最后一行的**源表原始文本值**（时间戳列直接取数据库文本，不做 JS 时区转换）；
 - 不清空已有实例，只按 RID 更新对象 patch；
 - 首次运行为 `last_cursor = null`，从表的开头按批读取；如果数据量大，会由后续调度继续推进；
 - 游标为 NULL 的行会被跳过，因为无法判断是否已经处理过；
@@ -50,7 +50,27 @@
 
 关系类型暂不支持增量：关系边可能被更新/删除，当前采用全量重建更安全。
 
-## 3. 调度
+## 3. 对象同步联动关系
+
+对象同步成功后，会自动重建以该对象类型为 `sourceType` 的源关系：
+
+```text
+对象同步成功
+  → listLinkTypes()
+  → 筛选 sourceType=当前对象 且 instanceSource=source 的关系
+  → syncLinkInstances(linkApiName)
+```
+
+- 与对象同步使用同一个源 schema；
+- `managed` 关系不参与自动重建；
+- 关系重建失败不会回滚已经写入的对象，但会出现在对象同步结果的 `relatedLinks` 中；
+- 当任何关联关系重建失败时，同步配置状态记为 `partial`，`last_error` 记录失败关系；
+- 对象同步仍成功时，手动运行 API 返回 `ok:false`、`result.relatedLinks` 和 `error`；
+- 同一关系已有自动/手动同步在运行时，会串行等待，避免 clear/insert 交错。
+
+关系配置的定时任务仍保留，作为兜底：即使对象同步任务停用、失败，或者存在中间表/关系侧独立变化，关系仍可被定期全量校正。
+
+## 4. 调度
 
 - 服务启动时 `DataSyncService.start()` 启动调度器；
 - 调度器每 10 秒检查一次启用的配置；
@@ -60,7 +80,7 @@
 - 定时运行会更新 `last_run_at`，运行结果写入 `last_status` 等字段；
 - 手动“立即同步”不受 `enabled` 限制，但会更新同一组结果字段。
 
-## 4. API
+## 5. API
 
 | 方法 | 路径 | 作用 |
 |---|---|---|
@@ -87,14 +107,14 @@
 }
 ```
 
-## 5. 源表与 schema
+## 6. 源表与 schema
 
 - 对象类型的源连接、源表、属性 `sourceMapping` 决定读取范围；
 - 对象同步未显式指定 schema 时，会使用源连接 `connection_meta.schema`（例如 bmapp 的 `bm`），不再默认写死 `public`；
 - 关系同步同样优先使用源连接 schema；
 - 增量游标列必须是源表的真实列；对象类型页面中可选择有 `sourceMapping` 的列。
 
-## 6. UI
+## 7. UI
 
 页面：`/s1/sync`  
 代码：`apps/web/src/pages/s1/SyncConfigs.vue`
@@ -106,7 +126,7 @@
 - 立即同步；
 - 展示上次状态、读取/写入/跳过数量、游标、错误。
 
-## 7. 当前限制
+## 8. 当前限制
 
 - 对象增量不支持删除检测、跨表 join、多游标组合；
 - 关系暂不支持增量；
@@ -116,7 +136,7 @@
 - 没有“失败自动重试/指数退避”，下一次运行由调度间隔决定；
 - 源库凭据当前仍为演示配置。
 
-## 8. 当前已配置任务（BMAPP / 保密业务）
+## 9. 当前已配置任务（BMAPP / 保密业务）
 
 当前环境已启用以下 11 个配置，覆盖 4 个源映射对象类型和 3 个源映射关系类型。
 `WcCountry`、`Fixture` 及其关系没有源表映射（Scenario 数据），因此没有创建源同步任务。
@@ -151,4 +171,4 @@
 | 保密业务-奖惩记录所属人员-全量 | PersonAssessmentPerson | PersonAssessment → Person |
 | 保密业务-告警事件涉及人员-全量 | AlarmEventSubjectPerson | AlarmEvent → Person |
 
-关系当前没有增量模式；每次全量重建 `link_instance`。
+关系当前没有增量模式；每次全量重建 `link_instance`。当前同时由对象同步成功自动触发，这 3 个定时任务作为 10 分钟兜底。

@@ -42,7 +42,7 @@ S1 负责“接入已治理数据源 + 建立对象与源表的映射”，不�
 | `POST /api/s2/object-types/:apiName/sync` | 按对象类型的源表/sourceMapping 全量重建对象实例 |
 | `POST /api/s2/link-types/:apiName/sync` | 按外键/中间表配置全量重建关系实例 |
 
-- 对象同步：先清空该对象的 `object_write`，再按源行写入当前 patch；
+- 对象同步：先清空该对象的 `object_write`，再按源行写入当前 patch；成功后自动重建以该对象为 sourceType 的源关系；
 - 关系同步：先清空该 `link_type` 的 `link_instance`，再按外键或 join 表写入边；
 - 源端只读，不修改源库；
 - 基础同步 API 仍是**全量覆盖**；增量和定时由 [同步配置](SYNC-CONFIG.md) 驱动；

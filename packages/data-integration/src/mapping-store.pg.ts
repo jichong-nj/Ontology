@@ -525,7 +525,7 @@ export class PostgresMappingStore {
       cursorType?: 'number' | 'date' | 'timestamp' | 'text';
       after?: string | null; limit?: number;
     },
-  ): Promise<Record<string, unknown>[]> {
+  ): Promise<{ rows: Record<string, unknown>[]; nextCursor: string | null }> {
     const { meta, dbType, database } = this.resolveMeta(conn);
     const schema = opts.schema || (dbType === 'mysql' ? database : 'public');
     const table = opts.table;
@@ -545,10 +545,14 @@ export class PostgresMappingStore {
       });
       try {
         const where = `\`${column}\` IS NOT NULL` + (hasAfter ? ` AND \`${column}\` > ?` : '');
-        const sql = `SELECT * FROM \`${schema}\`.\`${table}\` WHERE ${where} ORDER BY \`${column}\` ASC LIMIT ?`;
+        const sql = `SELECT *, CAST(\`${column}\` AS CHAR) AS \`__ontology_sync_cursor\` FROM \`${schema}\`.\`${table}\` WHERE ${where} ORDER BY \`${column}\` ASC LIMIT ?`;
         const params = hasAfter ? [opts.after, limit] : [limit];
-        const [rows] = await c.query(sql, params);
-        return rows as Record<string, unknown>[];
+        const [dbRows] = await c.query(sql, params);
+        const rows = dbRows as Record<string, unknown>[];
+        const last = rows[rows.length - 1];
+        const nextCursor = last ? String(last.__ontology_sync_cursor ?? '') || null : (opts.after ?? null);
+        for (const r of rows) delete r.__ontology_sync_cursor;
+        return { rows, nextCursor };
       } finally {
         await c.end();
       }
@@ -559,9 +563,12 @@ export class PostgresMappingStore {
       const where = `"${column}" IS NOT NULL` + (hasAfter ? ` AND "${column}" > $1` : '');
       const params: unknown[] = hasAfter ? [opts.after] : [];
       params.push(limit);
-      const sql = `SELECT * FROM "${schema}"."${table}" WHERE ${where} ORDER BY "${column}" ASC LIMIT $${params.length}`;
+      const sql = `SELECT *, "${column}"::text AS "__ontology_sync_cursor" FROM "${schema}"."${table}" WHERE ${where} ORDER BY "${column}" ASC LIMIT $${params.length}`;
       const { rows } = await srcPool.query(sql, params);
-      return rows as Record<string, unknown>[];
+      const last = rows[rows.length - 1];
+      const nextCursor = last ? String(last.__ontology_sync_cursor ?? '') || null : (opts.after ?? null);
+      for (const r of rows) delete r.__ontology_sync_cursor;
+      return { rows, nextCursor };
     } finally {
       await srcPool.end();
     }

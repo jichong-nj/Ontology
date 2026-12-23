@@ -471,7 +471,8 @@ export interface DataSyncConfigDTO {
 
 export interface DataSyncRunResultDTO {
   ok: boolean;
-  result?: { read: number; written: number; skipped: number; elapsedMs: number; mode?: string; nextCursor?: string | null; error?: string };
+  result?: { read: number; written: number; skipped: number; elapsedMs: number; mode?: string; nextCursor?: string | null; error?: string;
+    relatedLinks?: { apiName: string; ok: boolean; read?: number; written?: number; skipped?: number; error?: string }[] };
   error?: string;
   config?: DataSyncConfigDTO;
 }

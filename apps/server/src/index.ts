@@ -943,6 +943,7 @@ async function syncObjectInstances(
 ): Promise<{
   read: number; written: number; skipped: number; elapsedMs: number;
   mode: 'full' | 'incremental'; nextCursor: string | null;
+  relatedLinks: Array<{ apiName: string; ok: boolean; read?: number; written?: number; skipped?: number; error?: string }>;
 }> {
   const t0 = Date.now();
   const ot = await repo.getObjectType(apiName);
@@ -976,18 +977,12 @@ async function syncObjectInstances(
       throw new Error(`增量游标列 ${cursorColumn} 不存在于源表 ${effectiveSchema}.${ot.sourceTable}`);
     }
     const limit = Math.min(Math.max(Number(opts.batchSize) || 5000, 1), 50000);
-    const rows = await store.readSourceTableSince(conn, {
+    const delta = await store.readSourceTableSince(conn, {
       schema: effectiveSchema, table: ot.sourceTable, cursorColumn,
       cursorType: opts.cursorType, after: opts.after ?? null, limit,
     });
-    data = { rows };
-    const last = rows[rows.length - 1];
-    if (last) {
-      const v = last[cursorColumn];
-      nextCursor = v instanceof Date ? v.toISOString() : (v == null ? null : String(v));
-    } else {
-      nextCursor = opts.after ?? null;
-    }
+    data = { rows: delta.rows };
+    nextCursor = delta.nextCursor;
   } else {
     data = await store.readSourceTable(conn, { schema: effectiveSchema, table: ot.sourceTable, limit: 50000 });
   }
@@ -1019,7 +1014,19 @@ async function syncObjectInstances(
     await repo.writeObjectPatch(apiName, `${apiName}:${String(ridVal)}`, patch, 'sync:source');
     written++;
   }
-  return { read: data.rows.length, written, skipped, elapsedMs: Date.now() - t0, mode, nextCursor };
+  // 对象同步成功后，重建以该对象类型为 sourceType 的源关系，避免“实体进了、关系没建”。
+  const relatedLinks: Array<{ apiName: string; ok: boolean; read?: number; written?: number; skipped?: number; error?: string }> = [];
+  const linkTypes = await repo.listLinkTypes();
+  for (const lt of linkTypes) {
+    if (lt.sourceType !== apiName || lt.instanceSource !== 'source') continue;
+    try {
+      const r = await syncLinkInstances(lt.apiName, effectiveSchema);
+      relatedLinks.push({ apiName: lt.apiName, ok: true, ...r });
+    } catch (e: any) {
+      relatedLinks.push({ apiName: lt.apiName, ok: false, error: String(e?.message || e) });
+    }
+  }
+  return { read: data.rows.length, written, skipped, elapsedMs: Date.now() - t0, mode, nextCursor, relatedLinks };
 }
 
 const dataSyncService = new DataSyncService(pool, repo, syncObjectInstances, syncLinkInstances);
@@ -1118,7 +1125,7 @@ app.post('/api/s2/object-types/from-draft', async (req, res) => {
 // ---------- 关系类型：从草案创建 + 从源表外键同步关系实例 ----------
 // 约定：foreignKey = 源表中外键列名；primaryKey = 目标对象主键属性 apiName（用于算 target rid）。
 // 仅支持"外键值 = 目标对象主键值"的关联（自关联/直接外键），需 join 的场景暂不自动处理。
-async function syncLinkInstances(
+async function syncLinkInstancesNow(
   apiName: string,
   schema?: string,
 ): Promise<{ read: number; written: number; skipped: number; elapsedMs: number }> {
@@ -1196,6 +1203,21 @@ async function syncLinkInstances(
     written++;
   }
   return { read: data.rows.length, written, skipped, elapsedMs: Date.now() - t0 };
+}
+
+type LinkSyncResult = { read: number; written: number; skipped: number; elapsedMs: number };
+const linkSyncChains = new Map<string, Promise<LinkSyncResult>>();
+
+// 同一 relation 的同步串行化：对象同步自动触发与关系定时任务可能同时到达，避免 clear/insert 交错。
+function syncLinkInstances(apiName: string, schema?: string): Promise<LinkSyncResult> {
+  const previous = linkSyncChains.get(apiName) ?? Promise.resolve();
+  const current = previous.catch(() => undefined).then(() => syncLinkInstancesNow(apiName, schema));
+  linkSyncChains.set(apiName, current);
+  current.then(
+    () => { if (linkSyncChains.get(apiName) === current) linkSyncChains.delete(apiName); },
+    () => { if (linkSyncChains.get(apiName) === current) linkSyncChains.delete(apiName); },
+  );
+  return current;
 }
 
 // 从 AIP 草案创建关系类型（可同时同步关系实例）

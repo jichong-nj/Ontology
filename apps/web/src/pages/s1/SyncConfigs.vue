@@ -194,12 +194,12 @@ function fmtTime(t?: string | null): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 function statusLabel(s: string): string {
-  return ({ running: '运行中', succeeded: '成功', failed: '失败', skipped: '跳过' } as Record<string, string>)[s] || s;
+  return ({ running: '运行中', succeeded: '成功', failed: '失败', partial: '部分成功', skipped: '跳过' } as Record<string, string>)[s] || s;
 }
 function statusType(s: string): 'success' | 'danger' | 'info' | 'warning' {
   if (s === 'succeeded') return 'success';
   if (s === 'failed') return 'danger';
-  if (s === 'running') return 'warning';
+  if (s === 'running' || s === 'partial') return 'warning';
   return 'info';
 }
 function mapCursorType(type: string): string {
