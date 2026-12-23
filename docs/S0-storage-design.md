@@ -46,6 +46,7 @@
 
 - `source_connection`：源连接；`connection_meta`、`secret_ref`、`read_only`、status 等。
 - `object_mapping`：兼容保留的映射表；当前对象类型的主要数据来源/字段映射内嵌在 `object_type.properties[].sourceMapping`，源映射型对象类型直接保存 `source_connection_id` / `source_table`。
+- `data_sync_config`：对象/关系的同步配置、增量游标、调度方式、最近运行状态。
 
 ### 3.2 Ontology 元数据与本体（S2）
 
@@ -115,6 +116,7 @@ aip-compaction.sql
 aip-conversation-stats.sql
 automation.sql
 packages/workflow-builder/sql/schema.sql
+sync-config.sql
 ```
 
 迁移/初始化文件位于：

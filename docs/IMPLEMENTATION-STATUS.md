@@ -54,7 +54,7 @@ PostgreSQL
 `ontology` 库当前核心表（以实际 `pg_tables` 为准）：
 
 - 元数据与本体：`object_type`、`link_type`、`link_instance`、`object_write`、`shared_property`、`value_type`、`interface_def`、`object_interface`、`interface_method_impl`、`ontology_function`、`action_type`、`validation_issue`
-- 数据接入：`source_connection`、`object_mapping`
+- 数据接入：`source_connection`、`object_mapping`、`data_sync_config`
 - 自动化：`automation`、`automation_run`、`automation_staged_effect`、`notification`
 - 应用：`application`
 - Scenario：`scenario`、`scenario_step`、`scenario_edit`、`scenario_metric_snapshot`
@@ -76,7 +76,7 @@ PostgreSQL
 | 实例存储 | 本体层不持有实例，按需虚拟化查询 | **同步后实例落入 `object_write`**；关系实例落入 `link_instance`；源表仍是只读外部源 |
 | S1 映射 | `ObjectMapping` 独立表 | ObjectType 内嵌 `sourceConnectionId/sourceTable/properties[].sourceMapping`；`object_mapping` 保留兼容（示例库中当前为空） |
 | 凭据 | `secretRef` 仅存引用，不存明文 | 演示环境连接参数（含密码）在 `connection_meta`；`secret_ref` 字段保留，生产需接 Vault |
-| 同步 | S1 不负责同步，增量元数据 | 提供对象/关系手动全量同步 API；无增量游标、无定时源同步、无血缘查询端点 |
+| 同步 | S1 不负责同步，增量元数据 | 提供对象/关系全量同步、对象增量同步和同步配置调度；无 CDC、无源库血缘查询端点 |
 | S3 探索 | `/api/s3/*` 路径 | 实际在 `/api/s2/explore/*`；前端 `s2/Explore.vue` |
 | S4 | `Application` 未实现 | `application` 表、`/api/apps`、Builder/Runtime 页面、发布快照已实现；ObjectView/Dashboard 仍未独立页面 |
 | S5 | 仅基础 Agent 工具调用 | 已增加本地语音、自动压缩、会话观测、值类型/共享属性工具、关系类型工具、MCP、模型保存修复 |
@@ -89,7 +89,7 @@ PostgreSQL
 
 ### 已实现
 
-- S1 源连接 CRUD、连接测试、schema/表清单、表预览、字段探测；对象/关系全量同步；质量门禁。
+- S1 源连接 CRUD、连接测试、schema/表清单、表预览、字段探测；对象/关系全量同步；对象增量同步；同步配置与定时调度；质量门禁。
 - S2 对象/关系/值类型/共享属性/接口/函数/动作/自动化；TS 函数沙箱；接口方法多态；派生属性；对象可写侧。
 - S3 对象实例浏览、条件查询、关系查询、聚合、直方图；ECharts 图表；Explore 页面。
 - S4 Apps：页面/组件/发布/运行；组件包括 Markdown、对象表格、指标、函数、Action；支持 Scenario 运行时。
@@ -104,7 +104,7 @@ PostgreSQL
 - S6 RBAC、对象级授权、定义评审、审计日志。
 - 自选对象主键（`primaryKeyProperty`）。
 - Python 函数运行时（仅占位）。
-- S1 增量同步、血缘查询端点、定时源同步。
+- S1 源库 CDC、同步运行历史表、源库血缘查询端点。
 - ObjectView / Dashboard 独立配置页面。
 - Apps 的行选择、组件联动、应用级权限、发布版本历史/回滚。
 - Workflow/Scenario 的权限、审计；复杂 Scenario 查询语义仍有限。
@@ -131,6 +131,7 @@ aip-compaction.sql
 aip-conversation-stats.sql
 automation.sql
 packages/workflow-builder/sql/schema.sql
+sync-config.sql
 ```
 
 注意：
@@ -146,4 +147,5 @@ packages/workflow-builder/sql/schema.sql
   - `npm run seed:emergency`
   - `npm run seed:emergency-workflow`
   - `npm run sync:all`
+  - `/s1/sync`：同步配置页面（全量/增量、固定间隔/Cron、立即同步）
 - 当前数据库中的 BMAPP 实例可通过 `/api/s2/object-types/:apiName/sync` 与 `/api/s2/link-types/:apiName/sync` 全量重建。

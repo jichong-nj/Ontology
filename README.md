@@ -9,7 +9,8 @@
 | 子系统 | 文档 | 对标 Palantir | 定位 |
 |---|---|---|---|
 | S0 存储设计 | [S0-storage-design.md](docs/S0-storage-design.md) | — | 统一 PostgreSQL、实例/关系/元数据存储与初始化 |
-| S1 数据接入与映射 | [S1-data-integration.md](docs/S1-data-integration.md) | Foundry Data Connection（只读） | 连接数据源、探测表结构、对象↔源映射与实例同步 |
+| S1 数据接入与映射 | [S1-data-integration.md](docs/S1-data-integration.md) | Foundry Data Connection（只读） | 连接数据源、探测表结构、对象↔源映射、实例同步与同步配置 |
+| 数据同步配置 | [SYNC-CONFIG.md](docs/SYNC-CONFIG.md) | — | 全量/增量、游标、固定间隔/Cron、运行状态 |
 | S2 Ontology 内核 | [S2-ontology-core.md](docs/S2-ontology-core.md) | Ontology（Object/Link/Action/Function） | 语义中枢：对象/关系/值类型/共享属性/函数/动作/自动化 |
 | S3 分析与探索 | [S3-analysis-explorer.md](docs/S3-analysis-explorer.md) | Object Explorer / Quiver / Vertex | 实例浏览、搜索、图谱、聚合、直方图 |
 | S4 应用构建 | [S4-app-builder.md](docs/S4-app-builder.md) / [APP-BUILDER.md](docs/APP-BUILDER.md) | Workshop / Object Views / Dashboards | 低代码 Apps、组件、发布与运行、Scenario 上下文 |
@@ -37,7 +38,7 @@ Vue 3 + Vite + Element Plus + Pinia + Axios + ECharts
                      │ /api
                      ▼
 Express 4 + TypeScript + tsx
-  ├─ S1/S2 元数据、同步与探索 API
+  ├─ S1/S2 元数据、同步、同步配置与探索 API
   ├─ S4 Apps / Scenario API
   ├─ S5 AIP API（/api/aip/*、/api/voice/*）
   ├─ Automation / RuleScheduler
@@ -85,8 +86,9 @@ ontology/
 | 能力 | 状态 | 说明 |
 |---|---|---|
 | S1 数据源接入 | ✅ | 源连接 CRUD、连接测试、schema/表探测、表预览；支持 PostgreSQL / MySQL |
+| S1 同步配置 | ✅ | 对象/关系全量、对象增量、固定间隔/Cron、手动运行、上次状态和游标 |
 | S2 对象/关系建模 | ✅ | 对象类型/关系类型 CRUD；属性内嵌源映射；支持值类型、共享属性、接口 |
-| S2 实例同步 | ✅ | 源映射型对象/关系的全量同步（手动触发）；源库只读 |
+| S2 实例同步 | ✅ | 源映射型对象/关系支持全量；对象增量与定时由同步配置驱动；源库只读 |
 | S2 函数 | ✅ | TypeScript 沙箱；Python 仅保留占位 |
 | S2 动作 | ✅ | ActionType（function / write 效果、preconditions 前置校验） |
 | S2 自动化 | ✅ | Automation：定时/cron/事件触发、多 effect、级联防护、运行历史、通知、staged effects |
@@ -129,7 +131,7 @@ npm install
 DATABASE_URL="postgresql://<user>:<pass>@localhost:5432/ontology" npm run db:init
 ```
 
-`db:init` 会执行：`schema.sql`、`scenario.sql`、`application.sql`、`aip-compaction.sql`、`aip-conversation-stats.sql`、`automation.sql`、`packages/workflow-builder/sql/schema.sql`。
+`db:init` 会执行：`schema.sql`、`scenario.sql`、`application.sql`、`aip-compaction.sql`、`aip-conversation-stats.sql`、`automation.sql`、`packages/workflow-builder/sql/schema.sql`、`sync-config.sql`。
 
 ### 4. 启动后端（端口 4000）
 
@@ -179,6 +181,7 @@ npm run qa:automation:ui  # Automation UI QA
 - 关系实例：`link_instance`（`link_type, source_rid, target_rid`）
 - RID：`${objectType}:${源主键值}`；当前**不支持自选主键属性**
 - 源映射：对象类型内嵌 `source_connection_id/source_table/properties[].sourceMapping`
+- 同步配置：`data_sync_config`（对象/关系全量、对象增量、游标、间隔/Cron、最近运行状态）
 - 关系类型：
   - 外键模式：`foreignKey` + `targetKeyProperty` 或 `primaryKey`
   - 中间表模式：`junctionTable` + `sourceColumn` + `targetColumn`
@@ -190,6 +193,7 @@ npm run qa:automation:ui  # Automation UI QA
 | 分组 | 路径 | 说明 |
 |---|---|---|
 | S1 | `/api/s1/connections` | 源连接 GET/POST/PUT/DELETE、test、probe、schemas、tables、rows |
+| S1 | `/api/s1/sync-configs` | 同步配置 CRUD、`/run` 立即运行 |
 | S2 | `/api/s2/object-types[/:apiName]` | 对象类型 CRUD、schema 详情、from-draft、sync、derived |
 | S2 | `/api/s2/link-types[/:apiName]` | 关系类型 CRUD、from-draft、sync |
 | S2 | `/api/s2/functions`、`/actions`、`/automations` | 函数、动作、自动化 CRUD / invoke / trigger / run |
@@ -209,8 +213,9 @@ npm run qa:automation:ui  # Automation UI QA
 
 - **S6 未实现**：当前是单租户、内部可信假设；RBAC、对象级策略、审计日志、定义评审为后续迭代项。
 - **实例是同步副本**：源端只读，但对象/关系同步后会写入本体 `object_write` / `link_instance`，不是纯虚拟化查询。
-- **同步为全量覆盖**：对象同步按 `object_type` 清空后重建；关系同步按 `link_type` 重建。暂无增量游标、定时源同步。
+- **同步支持全量与对象增量**：对象全量清空重建；对象增量按配置的游标列读取（`> last_cursor`）；关系同步仍为全量。定时调度由 `data_sync_config` + `DataSyncService` 负责。
 - **凭据为演示配置**：`source_connection.connection_meta` 当前可含连接参数（包括密码）；生产应接 Vault/权限系统。`secret_ref` 字段尚未接入托管。
+- **同步运行历史**：当前只保留每个配置的最近一次结果（`last_*`），暂无独立运行历史表。
 - **AIP 语音模型**：本地 SenseVoice / Silero 模型文件约 239MB，放在 `apps/server/models/voice/`，已 `.gitignore`，需部署环境准备。
 - **AIP 权限边界**：当前 Agent 可调用平台工具（含建模写工具）；没有运行时 RBAC/审计拦截。
 - **Workflow 与 Emergency AI**：默认通过 `AIP_BASE_URL` / `AIP_MODEL` 环境变量直连 OpenAI 兼容服务，不走 AIP Provider 配置。

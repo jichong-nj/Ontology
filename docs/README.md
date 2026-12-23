@@ -6,6 +6,7 @@
 |---|---|---|
 | [S0-storage-design.md](S0-storage-design.md) | 存储设计总纲 | 统一 PG 单一事实库 · 邻接表图拓扑 · 表结构示意 |
 | [S1-data-integration.md](S1-data-integration.md) | 数据接入与映射 | F1.1 数据源连接 · F1.2 数据映射 · F1.3 质量校验 · F1.4 血缘目录 |
+| [SYNC-CONFIG.md](SYNC-CONFIG.md) | 数据同步配置（实现态） | 全量/增量 · 游标 · 固定间隔/Cron · 运行状态 |
 | [S2-ontology-core.md](S2-ontology-core.md) | Ontology 内核 | F2.1 对象类型 · F2.2 关系类型 · F2.3 属性/派生 · F2.4 接口 · F2.5 动作 · F2.6 函数 · F2.7 接口方法运行时引擎 |
 | [SCENARIO-WORLD-CUP.md](SCENARIO-WORLD-CUP.md) | Scenario 情景推演 | Scenario/Step 沙盒 · World Cup 预测模型 · asOfStep 快照 · 分支 · 演示工作台 |
 | [S3-analysis-explorer.md](S3-analysis-explorer.md) | 分析与探索 | F3.1 对象浏览器 · F3.2 图表分析 · F3.3 图谱探索 |

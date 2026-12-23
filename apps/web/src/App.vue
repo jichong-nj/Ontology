@@ -69,6 +69,7 @@ const panelSections = computed<MenuSection[]>(() => {
     return [
       { title: 'Data Sources', items: [
         { key: 'connections', label: 'Connections', to: '/s1/connections', icon: '🔌' },
+        { key: 'sync', label: 'Sync Config', to: '/s1/sync', icon: '🔄' },
       ]},
     ];
   }
@@ -128,6 +129,7 @@ const pageTitle = computed(() => {
   if (route.path.includes('/object-types/')) return 'Object Type';
   if (route.path.includes('/link-types')) return 'Link Types';
   if (route.path.includes('/connections')) return 'Data Sources';
+  if (route.path.includes('/s1/sync')) return 'Sync Config';
   if (route.path.startsWith('/emergency')) return '应急响应';
   return 'Ontology Manager';
 });

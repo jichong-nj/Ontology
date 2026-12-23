@@ -439,6 +439,43 @@ export interface AIPSessionStatsDTO {
   context?: AIPContextStatsDTO | null;
 }
 
+export type SyncTargetKindDTO = 'object' | 'link';
+export type SyncModeDTO = 'full' | 'incremental';
+export type SyncCursorTypeDTO = 'number' | 'date' | 'timestamp' | 'text';
+export type SyncScheduleKindDTO = 'interval' | 'cron';
+
+export interface DataSyncConfigDTO {
+  id: string;
+  name: string;
+  targetKind: SyncTargetKindDTO;
+  targetApiName: string;
+  mode: SyncModeDTO;
+  cursorColumn?: string | null;
+  cursorType?: SyncCursorTypeDTO | null;
+  scheduleKind: SyncScheduleKindDTO;
+  intervalSeconds: number;
+  cron?: string | null;
+  batchSize: number;
+  enabled: boolean;
+  lastRunAt?: string | null;
+  lastStatus?: string | null;
+  lastError?: string | null;
+  lastRead?: number;
+  lastWritten?: number;
+  lastSkipped?: number;
+  lastDurationMs?: number | null;
+  lastCursor?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface DataSyncRunResultDTO {
+  ok: boolean;
+  result?: { read: number; written: number; skipped: number; elapsedMs: number; mode?: string; nextCursor?: string | null; error?: string };
+  error?: string;
+  config?: DataSyncConfigDTO;
+}
+
 export interface AIPConversationDTO {
   id: string;
   agentId: string;
@@ -472,6 +509,17 @@ export interface AgentRunResult {
   steps: AgentStep[];
   error?: string;
 }
+
+export const syncConfig = {
+  list: () => http.get<DataSyncConfigDTO[]>('/s1/sync-configs').then((r) => r.data),
+  create: (body: Partial<DataSyncConfigDTO>) =>
+    http.post<DataSyncConfigDTO>('/s1/sync-configs', body).then((r) => r.data),
+  update: (id: string, body: Partial<DataSyncConfigDTO>) =>
+    http.put<DataSyncConfigDTO>(`/s1/sync-configs/${id}`, body).then((r) => r.data),
+  remove: (id: string) => http.delete(`/s1/sync-configs/${id}`).then((r) => r.data),
+  run: (id: string) =>
+    http.post<DataSyncRunResultDTO>(`/s1/sync-configs/${id}/run`, {}).then((r) => r.data),
+};
 
 export const aip = {
   // ---- 会话管理 ----

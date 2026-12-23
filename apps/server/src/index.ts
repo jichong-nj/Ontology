@@ -31,6 +31,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { ListToolsRequestSchema, CallToolRequestSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { OpenAICompatibleLLM, heuristicIsReasoning } from '@ontology/ai-orchestration';
 import { voiceStatus, transcribeVoice, polishVoiceText, VOICE_LANGUAGES } from './voice';
+import { DataSyncService } from './sync-config';
 import { prepareAipContext, type StoredAipMessage } from './aip-compaction';
 import type { AIPAgentConfig, AIPProvider, AIPModel, AIPConversation, AIPSessionStats } from '@ontology/ontology-core';
 
@@ -931,8 +932,18 @@ function coerceValue(v: unknown, type: string): unknown {
 
 async function syncObjectInstances(
   apiName: string,
-  schema = 'public',
-): Promise<{ read: number; written: number; skipped: number; elapsedMs: number }> {
+  schema?: string,
+  opts: {
+    mode?: 'full' | 'incremental';
+    cursorColumn?: string;
+    cursorType?: 'number' | 'date' | 'timestamp' | 'text';
+    after?: string | null;
+    batchSize?: number;
+  } = {},
+): Promise<{
+  read: number; written: number; skipped: number; elapsedMs: number;
+  mode: 'full' | 'incremental'; nextCursor: string | null;
+}> {
   const t0 = Date.now();
   const ot = await repo.getObjectType(apiName);
   if (!ot) throw new Error(`对象类型不存在: ${apiName}`);
@@ -941,9 +952,11 @@ async function syncObjectInstances(
   }
   const conn = await store.getSourceConnection(ot.sourceConnectionId);
   if (!conn) throw new Error(`数据源不存在: ${ot.sourceConnectionId}`);
+  const effectiveSchema = schema || (conn.connectionMeta as any)?.schema || 'public';
+  const mode = opts.mode ?? 'full';
 
-  // 主键列：优先取源表真实主键，回退第一列映射名为 id 的属性
-  const probe = await store.probeSourceTables(conn, schema);
+  // 主键列：优先取源表真实主键，回退第一个 required 属性的源映射列，再回退 id。
+  const probe = await store.probeSourceTables(conn, effectiveSchema);
   if (!probe.reachable) throw new Error(`数据源不可达: ${probe.error ?? '未知错误'}`);
   const tbl = probe.tables.find((t) => t.table === ot.sourceTable);
   const pkCol = tbl?.columns.find((c) => c.isPrimaryKey)?.name
@@ -954,11 +967,34 @@ async function syncObjectInstances(
     throw new Error(`源表 ${ot.sourceTable} 的主键列 ${pkCol} 未映射到任何属性，无法确定实例 rid`);
   }
 
-  const data = await store.readSourceTable(conn, { schema, table: ot.sourceTable, limit: 50000 });
-  const mapped = ot.properties.filter((p) => p.sourceMapping);
+  let data;
+  let nextCursor: string | null = null;
+  if (mode === 'incremental') {
+    const cursorColumn = String(opts.cursorColumn || '').trim();
+    if (!cursorColumn) throw new Error('增量同步需要配置 cursorColumn');
+    if (!tbl?.columns.some((c) => c.name === cursorColumn)) {
+      throw new Error(`增量游标列 ${cursorColumn} 不存在于源表 ${effectiveSchema}.${ot.sourceTable}`);
+    }
+    const limit = Math.min(Math.max(Number(opts.batchSize) || 5000, 1), 50000);
+    const rows = await store.readSourceTableSince(conn, {
+      schema: effectiveSchema, table: ot.sourceTable, cursorColumn,
+      cursorType: opts.cursorType, after: opts.after ?? null, limit,
+    });
+    data = { rows };
+    const last = rows[rows.length - 1];
+    if (last) {
+      const v = last[cursorColumn];
+      nextCursor = v instanceof Date ? v.toISOString() : (v == null ? null : String(v));
+    } else {
+      nextCursor = opts.after ?? null;
+    }
+  } else {
+    data = await store.readSourceTable(conn, { schema: effectiveSchema, table: ot.sourceTable, limit: 50000 });
+  }
 
-  // 全量覆盖：先清旧实例再写（幂等）
-  await repo.clearObjectWrites(apiName).catch(() => { /* 无旧实例时忽略 */ });
+  const mapped = ot.properties.filter((p) => p.sourceMapping);
+  // 全量覆盖；增量不清理，只按 RID upsert。
+  if (mode === 'full') await repo.clearObjectWrites(apiName).catch(() => { /* 无旧实例时忽略 */ });
 
   let written = 0;
   let skipped = 0;
@@ -983,8 +1019,36 @@ async function syncObjectInstances(
     await repo.writeObjectPatch(apiName, `${apiName}:${String(ridVal)}`, patch, 'sync:source');
     written++;
   }
-  return { read: data.rows.length, written, skipped, elapsedMs: Date.now() - t0 };
+  return { read: data.rows.length, written, skipped, elapsedMs: Date.now() - t0, mode, nextCursor };
 }
+
+const dataSyncService = new DataSyncService(pool, repo, syncObjectInstances, syncLinkInstances);
+
+// ---------- 数据同步配置：对象/关系全量/增量 + 定时调度 ----------
+app.get('/api/s1/sync-configs', async (_req, res) => {
+  try { res.json(await dataSyncService.list()); }
+  catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/s1/sync-configs', async (req, res) => {
+  try { res.status(201).json(await dataSyncService.create(req.body ?? {})); }
+  catch (e: any) { res.status(400).json({ error: e.message }); }
+});
+
+app.put('/api/s1/sync-configs/:id', async (req, res) => {
+  try { res.json(await dataSyncService.update(req.params.id, req.body ?? {})); }
+  catch (e: any) { res.status(400).json({ error: e.message }); }
+});
+
+app.delete('/api/s1/sync-configs/:id', async (req, res) => {
+  try { await dataSyncService.remove(req.params.id); res.json({ ok: true }); }
+  catch (e: any) { res.status(400).json({ error: e.message }); }
+});
+
+app.post('/api/s1/sync-configs/:id/run', async (req, res) => {
+  try { res.json(await dataSyncService.runNow(req.params.id)); }
+  catch (e: any) { res.status(400).json({ error: e.message }); }
+});
 
 // 从 AIP 草案创建对象类型（可同时同步实例）
 app.post('/api/s2/object-types/from-draft', async (req, res) => {
@@ -1040,7 +1104,7 @@ app.post('/api/s2/object-types/from-draft', async (req, res) => {
     let sync: unknown = null;
     if (hasSource && req.body?.sync !== false) {
       try {
-        sync = await syncObjectInstances(draft.apiName, draft.schema || 'public');
+        sync = await syncObjectInstances(draft.apiName, draft.schema);
       } catch (e: any) {
         sync = { error: e.message };
       }
@@ -1209,7 +1273,7 @@ app.post('/api/s2/link-types/:apiName/sync', async (req, res) => {
 // 手动重新同步某对象类型的实例（全量覆盖）
 app.post('/api/s2/object-types/:apiName/sync', async (req, res) => {
   try {
-    const result = await syncObjectInstances(req.params.apiName, (req.body?.schema as string) || 'public');
+    const result = await syncObjectInstances(req.params.apiName, req.body?.schema as string | undefined);
     res.json({ ok: true, ...result });
   } catch (e: any) {
     res.status(400).json({ error: e.message });
@@ -3881,6 +3945,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // bootstrapEnterpriseBiz();
     // 规则调度器独立启动：有启用规则才跑（告警等自动化依赖它）
     startRuleSchedulerIfNeeded();
+    dataSyncService.start();
     void getWorkflowRuntime().then((rt) => rt.start()).catch((e: any) => console.error('[workflow] 调度器启动失败:', e.message));
   });
 }

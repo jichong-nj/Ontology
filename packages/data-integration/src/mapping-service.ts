@@ -4,7 +4,7 @@
 // 本服务保留的能力：源连接注册、表结构探测、以及“创建对象类型时关联数据源并映射字段”的组合动作。
 import type { MetadataRepository, ChildTableMapping } from '@ontology/ontology-core';
 import type { PostgresMappingStore } from './mapping-store.pg';
-import type { ObjectMapping, SourceConnection, TestResult, TablePreview } from './mapping-model';
+import type { ObjectMapping, SourceConnection, TestResult, TablePreview, ConnectionMeta } from './mapping-model';
 import type { ObjectType } from '@ontology/ontology-core';
 
 export type { TestResult, TablePreview } from './mapping-model';

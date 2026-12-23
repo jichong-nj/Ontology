@@ -514,6 +514,59 @@ export class PostgresMappingStore {
     }
   }
 
+  /**
+   * 增量读取：按 cursor 列取 IS NOT NULL 且 > after 的最新一批行，按 cursor 升序。
+   * 负责分页；调用方在写入成功后保存最后一行的 cursor 作为下一次的 after。
+   */
+  async readSourceTableSince(
+    conn: SourceConnection,
+    opts: {
+      schema?: string; table: string; cursorColumn: string;
+      cursorType?: 'number' | 'date' | 'timestamp' | 'text';
+      after?: string | null; limit?: number;
+    },
+  ): Promise<Record<string, unknown>[]> {
+    const { meta, dbType, database } = this.resolveMeta(conn);
+    const schema = opts.schema || (dbType === 'mysql' ? database : 'public');
+    const table = opts.table;
+    const column = opts.cursorColumn;
+    const limit = Math.min(Math.max(1, Number(opts.limit) || 5000), 200000);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(schema) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)
+      || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(column)) {
+      throw new Error(`非法 schema/table/cursorColumn：${schema}.${table}.${column}`);
+    }
+    const hasAfter = opts.after !== undefined && opts.after !== null && opts.after !== '';
+    if (dbType === 'mysql') {
+      const mysql = await loadMysql();
+      const c = await mysql.createConnection({
+        host: meta.host || 'localhost', port: Number(meta.port || 3306),
+        user: meta.user || 'root', password: meta.password || '', database,
+        connectTimeout: 3000,
+      });
+      try {
+        const where = `\`${column}\` IS NOT NULL` + (hasAfter ? ` AND \`${column}\` > ?` : '');
+        const sql = `SELECT * FROM \`${schema}\`.\`${table}\` WHERE ${where} ORDER BY \`${column}\` ASC LIMIT ?`;
+        const params = hasAfter ? [opts.after, limit] : [limit];
+        const [rows] = await c.query(sql, params);
+        return rows as Record<string, unknown>[];
+      } finally {
+        await c.end();
+      }
+    }
+    const url = this.buildPgUrl(meta, database);
+    const srcPool = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 3000 });
+    try {
+      const where = `"${column}" IS NOT NULL` + (hasAfter ? ` AND "${column}" > $1` : '');
+      const params: unknown[] = hasAfter ? [opts.after] : [];
+      params.push(limit);
+      const sql = `SELECT * FROM "${schema}"."${table}" WHERE ${where} ORDER BY "${column}" ASC LIMIT $${params.length}`;
+      const { rows } = await srcPool.query(sql, params);
+      return rows as Record<string, unknown>[];
+    } finally {
+      await srcPool.end();
+    }
+  }
+
   private async probePostgres(conn: SourceConnection, meta: ConnectionMeta, database: string, schema: string): Promise<TestResult> {
     const url = this.buildPgUrl(meta, database);
     const srcPool = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 3000 });

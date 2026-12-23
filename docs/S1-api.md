@@ -57,7 +57,8 @@ object_type.properties[].sourceMapping
 | `probeSourceTables(conn, schema='public')` | 表/列/主键/可空性探测 |
 | `previewSourceTable(conn, {schema, table, limit, offset})` | 预览数据 |
 | `listSourceTableNames(conn, schema='public')` | 仅表名 |
-| `readSourceTable(conn, {schema, table, limit})` | 读取行（用于同步） |
+| `readSourceTable(conn, {schema, table, limit})` | 读取行（用于全量同步） |
+| `readSourceTableSince(conn, {schema, table, cursorColumn, after, limit})` | 按游标读取增量批次 |
 
 ## 4. MappingService 实际方法
 
@@ -111,7 +112,19 @@ POST /api/s2/link-types/:apiName/sync
 - 对象类型映射：`apps/web/src/pages/s2/ObjectTypeDetail.vue`
 - 没有独立的 `MappingPage.vue` 或 `ConnectionsPage.vue`。
 
-## 7. 当前限制
+## 7. 同步配置接口
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/api/s1/sync-configs` | 同步配置列表 |
+| POST | `/api/s1/sync-configs` | 新建同步配置 |
+| PUT | `/api/s1/sync-configs/:id` | 更新同步配置 |
+| DELETE | `/api/s1/sync-configs/:id` | 删除同步配置 |
+| POST | `/api/s1/sync-configs/:id/run` | 立即执行一次 |
+
+配置字段、增量规则与限制见 [SYNC-CONFIG.md](SYNC-CONFIG.md)。运行状态通过配置的 `lastRead/lastWritten/lastSkipped/lastCursor/lastStatus/lastError` 返回。
+
+## 8. 当前限制
 
 - `incrementalMeta` 字段存在，但同步实际按全量模式处理；
 - 没有血缘查询、自动定时同步、CDC；

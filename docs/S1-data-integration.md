@@ -45,12 +45,26 @@ S1 负责“接入已治理数据源 + 建立对象与源表的映射”，不�
 - 对象同步：先清空该对象的 `object_write`，再按源行写入当前 patch；
 - 关系同步：先清空该 `link_type` 的 `link_instance`，再按外键或 join 表写入边；
 - 源端只读，不修改源库；
-- 当前是**全量覆盖**，没有增量游标/定时源同步；
+- 基础同步 API 仍是**全量覆盖**；增量和定时由 [同步配置](SYNC-CONFIG.md) 驱动；
 - 源表主键缺失时，对象同步回退到对象类型 `required` 属性的 `sourceMapping` 列，再回退到 `id`；
-- 当前**没有**血缘查询 API；`incremental_meta` 字段存在但同步实际使用全量模式；
+- 当前**没有**血缘查询 API；`object_mapping.incremental_meta` 字段仍保留，但增量配置现在使用 `data_sync_config`；
 - 当前 `child_table_mappings` 会在对象类型上保存，但同步尚未执行父子明细聚合（设计中的主表+明细表展开仍是后续项）。
 
-### 2.4 质量门禁
+### 2.4 同步配置
+
+`data_sync_config` 把同步方式变成可配置、可调度的工作流：
+
+- 目标：对象类型或关系类型；
+- 模式：对象支持 full / incremental；关系当前只支持 full；
+- 对象增量：配置 `cursorColumn` / `cursorType` / `batchSize`，使用 `> last_cursor` 读取；
+- 调度：固定间隔（最小 5 秒）或 5 字段 cron，由 `DataSyncService` 每 10 秒检查；
+- 立即运行：`POST /api/s1/sync-configs/:id/run`；
+- 状态：最近一次读取/写入/跳过、耗时、游标、错误；
+- 页面：`/s1/sync`。
+
+详见 [SYNC-CONFIG.md](SYNC-CONFIG.md)。
+
+### 2.5 质量门禁
 
 - `MappingService.createObjectTypeWithMapping` 校验字段映射的 property 是否在对象类型属性中；
 - 返回：字段全部命中 → `passed`；存在字段未命中 → `warning`；
@@ -107,4 +121,4 @@ interface SourceConnection {
 | 数据预览 | 支持 schema/表/列/样例 |
 | 质量检查 | 轻量映射 property 校验，无完整质量平台 |
 | 血缘 | 映射元数据可反推，但没有独立血缘服务 |
-| 同步调度 | 手动全量 API，无增量/调度 |
+| 同步调度 | 支持全量/对象增量、游标与固定间隔/Cron 配置 |

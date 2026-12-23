@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import Overview from '@/pages/Overview.vue';
 import S1Connections from '@/pages/s1/Connections.vue';
+import S1SyncConfigs from '@/pages/s1/SyncConfigs.vue';
 import S2ObjectTypes from '@/pages/s2/ObjectTypes.vue';
 import S2ObjectTypeDetail from '@/pages/s2/ObjectTypeDetail.vue';
 import S2LinkTypes from '@/pages/s2/LinkTypes.vue';
@@ -42,6 +43,7 @@ const routes = [
     redirect: '/s1/connections',
     children: [
       { path: 'connections', component: S1Connections, meta: { title: 'Data Sources' } },
+      { path: 'sync', component: S1SyncConfigs, meta: { title: 'Sync Config' } },
     ],
   },
   {

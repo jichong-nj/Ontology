@@ -130,7 +130,7 @@ S2 是平台的语义中枢。它把现实世界的实体与关系建模为**对
 
 ### 实现状态（截至 2026-12-23）
 - ✅ 对象/关系/值类型/共享属性/接口/函数/动作已实现。
-- ✅ 源映射型对象/关系支持手动全量同步（对象 `object_write`、关系 `link_instance`）。
+- ✅ 源映射型对象/关系支持全量同步；对象增量与定时由同步配置（`data_sync_config`）驱动。
 - ✅ 函数：TypeScript 可执行，Python 仅占位；沙箱为 `new Function`，非生产级隔离。
 - ✅ 派生属性：`computeDerived` 实时聚合 `link_instance`；函数/表达式/链接聚合口径。
 - ✅ 自动化：`automation` 表（含 trigger/cron/event/multi-effect/staged effects/run history/notification），旧 `/api/s2/rules` 路由保留兼容。
